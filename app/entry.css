@@ -100,9 +100,6 @@
   0%, 19%, 100% { opacity: 0; transform: translateY(2px); }
   27%, 85% { opacity: 1; transform: translateY(0); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .visual-stack, .visual-wallet, .visual-wallet-icon, .visual-wallet .visual-received { animation: none; }
-}
 .visual-wallet strong, .visual-wallet div span { display: block; white-space: nowrap; }
 .visual-wallet strong { font-size: 12px; font-weight: 630; }
 .visual-wallet .visual-received {
@@ -110,6 +107,9 @@
   animation: amount-in 7.5s var(--easing) infinite;
 }
 .visual-received small { color: #c1c7d2; font-size: .78em; font-weight: 500; }
+@media (prefers-reduced-motion: reduce) {
+  .visual-stack, .visual-wallet, .visual-wallet-icon, .visual-wallet .visual-received { animation: none; }
+}
 .entry-workflow {
   display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 46px;
   padding-block: 22px; border-block: 1px solid var(--border);
