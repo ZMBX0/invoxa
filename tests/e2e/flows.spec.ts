@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import type { Hex } from "viem";
+
+const origin = "http://127.0.0.1:3087";
+const headers = { Origin: origin };
+const wallet = () => privateKeyToAccount(generatePrivateKey());
+
+async function authenticate(request: APIRequestContext) {
+  const account = wallet();
+  const challenge = await request.post("/api/auth/challenge", { headers, data: { address: account.address } });
+  expect(challenge.status(), await challenge.text()).toBe(200);
+  const { message } = await challenge.json();
+  const signature = await account.signMessage({ message });
+  const response = await request.post("/api/auth/verify", { headers, data: { signature } });
+  expect(response.status(), await response.text()).toBe(200);
+  return { challenge, signature };
+}
+
+async function injectWallet(page: Page) {
+  const account = wallet();
+  await page.exposeFunction("signInvoxaTestMessage", (hex: Hex) => account.signMessage({ message: { raw: hex } }));
+  await page.addInitScript(({ address }) => {
+    const fixture = window as typeof window & {
+      ethereum?: unknown;
+      signInvoxaTestMessage: (message: string) => Promise<string>;
+    };
+    let chain = "0x1";
+    const listeners = new Map<string, (value: string) => void>();
+    const provider = {
+      on(event: string, listener: (value: string) => void) { listeners.set(event, listener); },
+      removeListener(event: string) { listeners.delete(event); },
+      async request({ method, params }: { method: string; params?: (string | { chainId: string })[] }) {
+        switch (method) {
+          case "eth_requestAccounts":
+          case "eth_accounts": return [address];
+          case "eth_chainId": return chain;
+          case "wallet_switchEthereumChain":
+            chain = (params?.[0] as { chainId: string }).chainId;
+            listeners.get("chainChanged")?.(chain);
+            return null;
+          case "personal_sign": return fixture.signInvoxaTestMessage(String(params?.[0]));
+          default: throw Object.assign(new Error("Unsupported wallet method: " + method), { code: 4200 });
+        }
+      },
+    };
+    Object.defineProperty(window, "ethereum", { value: provider, configurable: true });
+  }, { address: account.address });
+}
+
+async function noOverflow(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+}
+
+test("entry page and protected redirects work at the specified viewport widths", async ({ page }, testInfo) => {
+  for (const width of [375, 390, 768, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const response = await page.goto("/");
+    expect(response?.headers()["content-security-policy"]).toContain("strict-dynamic");
+    await expect(page.getByRole("heading", { name: "Get paid in stablecoins." })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Connect wallet" })).toBeVisible();
+    await noOverflow(page);
+    if (width === 1440 || width === 390) {
+      await page.screenshot({ path: testInfo.outputPath("entry-" + width + ".png"), fullPage: true });
+    }
+  }
+  await page.goto("/invoices/new");
+  await expect(page).toHaveURL(origin + "/");
+});
+
+test("wallet dialog displays the announced logo and keeps a scrollable mobile layout", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.addInitScript(() => {
+    const icon = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="orange"/></svg>');
+    window.addEventListener("eip6963:requestProvider", () => {
+      window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: {
+        info: { name: "Fixture Wallet", rdns: "test.fixture.wallet", uuid: "d075bcb7-93b4-4fa7-9cbe-4861f98ce540", icon },
+        provider: { request: async () => "0x14a34" },
+      } }));
+    });
+  });
+  await page.goto("/");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarWidth)).toBe("none");
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  const dialog = page.getByRole("dialog");
+  const logo = dialog.getByRole("button", { name: "Fixture Wallet" }).locator("img");
+  await expect(logo).toBeVisible();
+  await expect.poll(() => logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(96);
+  await expect(dialog.locator(".wallet-dialog-mark")).toHaveCSS("background-color", "rgb(0, 64, 255)");
+});
+
+test("wallet SIWE, draft editing, publication, public checkout, cancellation and sign-out", async ({ page, browser, context }, testInfo) => {
+  const uncaught: string[] = [];
+  page.on("pageerror", (error) => uncaught.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await injectWallet(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Browser wallet" }).click();
+  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByText("No invoices yet")).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath("overview-1440.png"), fullPage: true });
+
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Display name").fill("Studio Meridian");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Display name saved")).toBeVisible();
+  await page.getByRole("link", { name: "Invoices", exact: true }).click();
+  await page.getByRole("link", { name: "Create invoice" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Enter an invoice description.")).toBeVisible();
+
+  await page.getByLabel("Client name").fill("Private Client Name");
+  await page.getByLabel("Client email").fill("private-fixture@example.test");
+  await page.getByLabel("Description", { exact: true }).fill("Brand strategy");
+  await page.getByLabel("Amount", { exact: true }).fill("1234.567891");
+  await expect(page.getByText("1,234.567891", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByRole("button", { name: "Cancel invoice" })).toBeVisible();
+  await expect(page.getByText("A public link is available after publishing.")).toBeVisible();
+
+  await page.getByRole("link", { name: "Edit draft" }).click();
+  await page.getByLabel("Description", { exact: true }).fill("Brand strategy and design");
+  await page.getByRole("button", { name: "Publish invoice" }).click();
+  const publicUrl = page.getByRole("textbox", { name: "Public invoice URL" });
+  await expect(publicUrl).toHaveValue(/\/i\/[A-Za-z0-9_-]{32}$/);
+  const link = await publicUrl.inputValue();
+  const invoiceId = page.url().split("/").at(-1)!;
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Invoice link copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link);
+
+  const customer = await browser.newContext({ viewport: { width: 375, height: 850 } });
+  const checkout = await customer.newPage();
+  const response = await checkout.goto(link);
+  expect(response?.status()).toBe(200);
+  await expect(checkout.getByText("Studio Meridian")).toBeVisible();
+  await expect(checkout.getByText("Online checkout unavailable")).toBeVisible();
+  await expect(checkout.getByRole("button", { name: /pay now|pay with/i })).toHaveCount(0);
+  expect(await response?.text()).not.toContain("private-fixture@example.test");
+  expect(await response?.text()).not.toContain("Private Client Name");
+  expect(await response?.text()).not.toContain(invoiceId);
+  await noOverflow(checkout);
+  await checkout.screenshot({ path: testInfo.outputPath("public-invoice-375.png"), fullPage: true });
+
+  await page.getByRole("link", { name: "Invoices", exact: true }).first().click();
+  await page.getByRole("searchbox", { name: "Search invoices" }).fill("strategy");
+  await page.getByLabel("Invoice status").selectOption("pending");
+  await page.getByRole("button", { name: "Apply" }).click();
+  const actions = page.getByRole("button", { name: /Actions for INV-/ });
+  await expect(actions).toHaveCount(1);
+  await actions.click();
+  await page.getByRole("dialog").getByRole("link", { name: "Open invoice" }).click();
+
+  await page.getByRole("button", { name: "Cancel invoice" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel invoice" }).click();
+  await expect(page.getByText("Invoice cancelled", { exact: true })).toBeVisible();
+  await checkout.reload();
+  await expect(checkout.getByRole("heading", { name: "Invoice cancelled" })).toBeVisible();
+  await customer.close();
+
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.getByRole("button", { name: "Open workspace menu" }).click();
+  await page.getByRole("dialog").getByRole("link", { name: "Payments" }).click();
+  await expect(page.getByRole("heading", { name: "No confirmed payments" })).toBeVisible();
+  await noOverflow(page);
+  await page.getByRole("button", { name: "Open workspace menu" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(origin + "/");
+  await page.goto("/overview");
+  await expect(page).toHaveURL(origin + "/");
+  expect(uncaught).toEqual([]);
+});
+
+test("rejects wrong origin, missing sessions and nonce replay", async ({ request }) => {
+  const unsigned = await request.post("/api/invoices", { headers, data: {} });
+  expect(unsigned.status()).toBe(401);
+  const badOrigin = await request.post("/api/auth/challenge", { headers: { Origin: "https://example.com" }, data: {} });
+  expect(badOrigin.status()).toBe(403);
+  const { challenge, signature } = await authenticate(request);
+  const oldCookie = challenge.headers()["set-cookie"].split(";")[0];
+  const replay = await request.post("/api/auth/verify", { headers: { ...headers, Cookie: oldCookie }, data: { signature } });
+  expect(replay.status()).toBe(401);
+});
+
+test("scopes records by owner and handles retried creation and concurrent draft edits", async ({ playwright }) => {
+  const owner = await playwright.request.newContext({ baseURL: origin });
+  const other = await playwright.request.newContext({ baseURL: origin });
+  try {
+    await authenticate(owner);
+    await authenticate(other);
+    const values = { requestId: randomUUID(), description: "Private work", amount: "2.000001", intent: "draft" };
+    const responses = await Promise.all([
+      owner.post("/api/invoices", { headers, data: values }),
+      owner.post("/api/invoices", { headers, data: values }),
+    ]);
+    expect(responses.map((response) => response.status()), await responses[0].text()).toEqual([201, 201]);
+    const { id } = await responses[0].json();
+    expect(await responses[1].json()).toEqual({ id });
+    const path = "/api/invoices/" + id;
+    expect((await other.get(path)).status()).toBe(404);
+    expect((await other.post(path + "/cancel", { headers, data: { revision: 1 } })).status()).toBe(404);
+    const draft = { ...values, revision: 1, intent: "publish", clientEmail: "never-public@example.test" };
+    const edits = await Promise.all([
+      owner.patch(path, { headers, data: draft }),
+      owner.patch(path, { headers, data: draft }),
+    ]);
+    expect(edits.map((item) => item.status()).sort()).toEqual([200, 409]);
+    const { invoice } = await (await owner.get(path)).json();
+    expect(invoice.amount_atomic).toBe("2000001");
+    expect(invoice.status).toBe("pending");
+    expect(invoice.revision).toBe(2);
+    const immutable = await owner.patch(path, { headers, data: { ...draft, revision: 2, amount: "3" } });
+    expect(immutable.status()).toBe(409);
+    const denied = await owner.post("/api/invoices", { headers, data: { ...values, intent: "paid" } });
+    expect(denied.status()).toBe(400);
+  } finally {
+    await owner.dispose();
+    await other.dispose();
+  }
+});
