@@ -47,10 +47,10 @@ export default async function EntryPage() {
                 <span><small>Description</small><small>Amount</small></span>
                 <span><strong>Design services</strong><strong>1,250.00</strong></span>
               </div>
-              <div className="visual-settlement"><span>Invoice total</span><strong>1,250.00 USDC</strong></div>
+              <div className="visual-settlement"><span>Invoice total</span><strong>1,250.00 <small>USDC</small></strong></div>
             </div>
             <div className="visual-wallet"><span className="visual-wallet-icon"><CircleCheck size={20} /></span>
-              <div><strong>Transaction confirmed</strong><span>Example transfer · {network.label}</span></div>
+              <div><strong>Payment received</strong><span className="visual-received">+1,250.00 <small>USDC</small></span></div>
             </div>
           </div>
         </div>

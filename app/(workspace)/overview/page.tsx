@@ -13,18 +13,18 @@ export default async function OverviewPage() {
   const merchant = await requireMerchant();
   const { received, outstanding, paid, recent } = await overview(merchant);
   const metrics = [
-    { label: "Total received", value: formatUsdc(received), unit: "USDC", icon: ArrowDownLeft, color: "green" },
-    { label: "Outstanding amount", value: formatUsdc(outstanding), unit: "USDC", icon: Clock3, color: "blue" },
-    { label: "Paid invoices", value: BigInt(paid).toLocaleString("en-US"), unit: "", icon: CircleCheck, color: "purple" },
+    { label: "Total received", value: (BigInt(received) > 0n ? "+" : "") + formatUsdc(received), unit: "USDC", amountClass: "amount-incoming", icon: ArrowDownLeft, color: "green" },
+    { label: "Outstanding amount", value: formatUsdc(outstanding), unit: "USDC", amountClass: "invoice-total", icon: Clock3, color: "blue" },
+    { label: "Paid invoices", value: BigInt(paid).toLocaleString("en-US"), unit: "", amountClass: "", icon: CircleCheck, color: "purple" },
   ];
 
   return <>
     <PageHeading title="Overview" description="Track your invoices and incoming payments."
       action={<Link className="button button-primary" href="/invoices/new"><Plus size={18} /> Create invoice</Link>} />
     <section className="metrics panel" aria-label="Invoice summary">
-      {metrics.map(({ label, value, unit, icon: Icon, color }) => <div className="metric" key={label}>
+      {metrics.map(({ label, value, unit, amountClass, icon: Icon, color }) => <div className="metric" key={label}>
         <div className="metric-label"><span className={"metric-icon " + color}><Icon size={17} /></span>{label}</div>
-        <div className="metric-value">{value}{unit && <span>{unit}</span>}</div>
+        <div className={"metric-value " + amountClass}>{value}{unit && <span>{unit}</span>}</div>
       </div>)}
     </section>
     <section className="panel">

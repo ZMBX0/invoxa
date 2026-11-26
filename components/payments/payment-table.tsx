@@ -18,7 +18,7 @@ export function PaymentTable({ payments, related = false }: { payments: Payment[
         {shortWallet(payment.transaction_hash)} <ArrowUpRight size={14} /></a></td>
       <td role="cell" className="table-date"><span>From </span>{shortWallet(payment.payer)}</td>
       <td role="cell" className="table-date"><span>Confirmed </span>{displayDate(payment.confirmed_at)}</td>
-      <td role="cell" className="table-amount align-end"><strong>{formatUsdc(payment.amount_atomic)}</strong> <small>USDC</small></td>
+      <td role="cell" className="table-amount align-end"><strong className="amount-incoming">+{formatUsdc(payment.amount_atomic)}</strong> <small>USDC</small></td>
     </tr>)}</tbody>
   </table></div>;
 }

@@ -174,8 +174,8 @@ code { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   display: grid; gap: 1px; padding: 22px 26px; border-block: 1px solid #e3e9f6; background: #f5f7fd;
   color: var(--muted); font-size: 13px;
 }
-.public-amount strong { font-size: clamp(28px, 8vw, 47px); font-variant-numeric: tabular-nums; letter-spacing: -.043em; line-height: 1.15; color: var(--text); font-weight: 680; overflow-wrap: anywhere; }
-.public-amount small { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--primary-hover); }
+.public-amount strong { font-size: clamp(28px, 8vw, 47px); font-variant-numeric: tabular-nums; letter-spacing: -.043em; line-height: 1.15; color: var(--primary); font-weight: 680; overflow-wrap: anywhere; }
+.public-amount small { font-size: 13px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
 .public-definition { padding: 6px 26px; }
 .public-definition dt { font-size: 13px; }
 .public-wallet code { font-size: 12px; }
