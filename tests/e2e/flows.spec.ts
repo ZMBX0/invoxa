@@ -92,6 +92,52 @@ test("wallet dialog displays the announced logo and keeps a scrollable mobile la
   await expect(dialog.locator(".wallet-dialog-mark")).toHaveCSS("background-color", "rgb(0, 64, 255)");
 });
 
+test("opens the Reown catalog from the branded dialog in a mobile browser", async ({ browser }) => {
+  test.skip(!process.env.REOWN_PROJECT_ID, "Reown fixture not enabled");
+  const context = await browser.newContext({
+    isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
+    userAgent: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+  });
+  try {
+    const page = await context.newPage();
+    const walletName = "Fixture Mobile Wallet";
+    const iconImage = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#0040FF"/></svg>';
+    await page.route(/https:\/\/api\.web3modal\.(org|com)\//, async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const headers = { "access-control-allow-origin": "*" };
+      if (/Image\//.test(path)) {
+        await route.fulfill({ headers, contentType: "image/svg+xml", body: iconImage });
+        return;
+      }
+      if (path === "/getWallets") {
+        await route.fulfill({ headers, json: { count: 1, data: [{
+          id: "fixture-wallet", name: walletName, image_id: "fixture-logo",
+          mobile_link: "fixture-wallet://", chains: ["eip155:84532"],
+        }] } });
+        return;
+      }
+      await route.fulfill({ headers, json: {
+        features: [], planLimits: { tier: "none", isAboveMauLimit: false, isAboveRpcLimit: false },
+      } });
+    });
+    await page.routeWebSocket(/wss:\/\/relay\.walletconnect\.(org|com)/, (socket) => {
+      socket.onMessage((payload) => {
+        const body = JSON.parse(payload.toString());
+        if (body.id !== undefined) socket.send(JSON.stringify({ id: body.id, jsonrpc: "2.0", result: true }));
+      });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
+    await expect(page.getByRole("dialog").getByText("Connect your wallet", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Mobile wallet", exact: true }).click();
+    await expect(page.getByText(walletName, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: "Connect your wallet", exact: true })).not.toBeVisible();
+    await expect(page.getByRole("button", { name: walletName }).locator("wui-wallet-image")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 test("wallet SIWE, draft editing, publication, public checkout, cancellation and sign-out", async ({ page, browser, context }, testInfo) => {
   const uncaught: string[] = [];
   page.on("pageerror", (error) => uncaught.push(error.message));

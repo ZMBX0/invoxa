@@ -12,6 +12,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { networks, type ChainId } from "@/lib/blockchain/networks";
 import { mutate } from "@/lib/client-api";
+import { useMobileSignIn } from "./use-mobile-sign-in";
+
+type WalletSettings = { chainId: ChainId; origin: string; projectId?: string };
 
 function walletLogo(icon?: string) {
   // Render connector-provided SVGs only as images, never as document markup.
@@ -20,10 +23,15 @@ function walletLogo(icon?: string) {
   }
 }
 
-function ConnectDialog({ chainId }: { chainId: ChainId }) {
+function ConnectDialog({ chainId, origin, projectId }: WalletSettings) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const mobile = useMobileSignIn(chainId, origin, projectId);
+  const phase = mobile.state.phase;
+  const canChooseWallet = phase === "idle";
+  const canClose = !active && phase !== "verifying";
+  const canRetryMobile = phase === "waiting" || phase === "retry";
   const config = useConfig();
   const connectors = useConnectors();
   const { mutateAsync: connect } = useConnect();
@@ -62,16 +70,25 @@ function ConnectDialog({ chainId }: { chainId: ChainId }) {
     }
   }
 
-  return <Dialog.Root open={open} onOpenChange={(value) => { if (!active) { setOpen(value); setError(""); } }}>
+  return <Dialog.Root open={phase !== "picker" && (open || phase !== "idle")} onOpenChange={(value) => {
+    if (!canClose) return;
+    setOpen(value);
+    setError("");
+    if (!value) mobile.cancel();
+  }}>
     <Dialog.Trigger className="button button-primary entry-cta"><Wallet size={18} /> Connect wallet <ArrowRight size={17} /></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="dialog-overlay" />
       <Dialog.Content className="dialog-card">
-        <Dialog.Close className="icon-button dialog-close" aria-label="Close" disabled={Boolean(active)}><X size={18} /></Dialog.Close>
+        <Dialog.Close className="icon-button dialog-close" aria-label="Close" disabled={!canClose}><X size={18} /></Dialog.Close>
         <div className="wallet-dialog-mark" aria-hidden="true"><span /></div>
         <Dialog.Title>Connect your wallet</Dialog.Title>
         <Dialog.Description>Choose a wallet and sign a message to open your workspace on {networks[chainId].label}.</Dialog.Description>
-        <div className="wallet-options">
+        {canChooseWallet && <div className="wallet-options">
+          {projectId && <button type="button" className="button button-secondary wallet-option"
+            onClick={() => { setError(""); void mobile.start(); }} disabled={Boolean(active)}>
+            Mobile wallet <ArrowRight size={15} className="wallet-arrow" />
+          </button>}
           {branded.map(({ connector, logo }) =>
             <button type="button" className="button button-secondary wallet-option" key={connector.uid}
               onClick={() => authenticate(connector)} disabled={Boolean(active)}>
@@ -86,7 +103,26 @@ function ConnectDialog({ chainId }: { chainId: ChainId }) {
             {active === browserWallet.uid ? <LoaderCircle size={15} className="wallet-arrow spin" /> :
               <ArrowRight size={15} className="wallet-arrow" />}
           </button>}
-        </div>
+        </div>}
+        {phase === "loading" && <p className="dialog-status" role="status">Loading mobile wallets…</p>}
+        {phase === "waiting" && <p className="dialog-status" role="status">
+          Approve the connection in your wallet, then return to this INVOXA window.
+        </p>}
+        {phase === "signing" && <p className="dialog-status" role="status">
+          Open your wallet and approve the sign-in message. After approving, return here using your browser or app switcher.
+        </p>}
+        {phase === "verifying" && <p className="dialog-status" role="status">Verifying your signature…</p>}
+        {mobile.state.error && <p className="field-error" role="alert">{mobile.state.error}</p>}
+        {canRetryMobile && <div className="wallet-options">
+          <button type="button" className="button button-secondary wallet-option" onClick={() => void mobile.start()}>
+            {phase === "waiting" ? "Reopen wallet list" : "Continue mobile sign-in"}
+            <ArrowRight size={15} className="wallet-arrow" />
+          </button>
+          <button type="button" className="button button-secondary wallet-option" onClick={() => {
+            setOpen(true);
+            mobile.cancel();
+          }}>Back to wallet options</button>
+        </div>}
         {active && <p className="dialog-status" role="status">Continue in your wallet.</p>}
         {error && <p className="field-error" role="alert">{error}</p>}
       </Dialog.Content>
@@ -98,9 +134,9 @@ const chains = [networks[8453].chain, networks[84532].chain] as const;
 const config = createConfig({ chains, ssr: true, storage: createStorage({}), connectors: [injected()],
   transports: { 8453: http(), 84532: http() } });
 
-export function ConnectWallet({ chainId }: { chainId: ChainId }) {
+export function ConnectWallet(settings: WalletSettings) {
   const [query] = useState(() => new QueryClient());
   return <WagmiProvider config={config} reconnectOnMount={false}>
-    <QueryClientProvider client={query}><ConnectDialog chainId={chainId} /></QueryClientProvider>
+    <QueryClientProvider client={query}><ConnectDialog {...settings} /></QueryClientProvider>
   </WagmiProvider>;
 }

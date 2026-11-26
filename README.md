@@ -45,6 +45,17 @@ Open the configured origin in a browser with an injected Ethereum wallet extensi
 
 With `DATABASE_URL` empty, the entry page shows setup instructions. Wallet selection supports injected EIP-1193 and EIP-6963 wallets. The database role is configured with SQL. A Supabase API key and WalletConnect project ID are unnecessary for this release.
 
+## Mobile wallet setup
+
+1. Sign in to the [Reown Dashboard](https://dashboard.reown.com/) and create a project for INVOXA. Copy its **Project ID** (32 hexadecimal characters).
+2. In the Reown project’s AppKit settings, keep WalletConnect enabled and turn off embedded wallets (email and social logins) and transaction features you do not use. Reown’s dashboard settings can override SDK options. In the project’s origin allowlist, add the exact production origin `https://invoxa-vert.vercel.app` or the custom domain configured as `APP_ORIGIN`. Reown permits localhost for local development. Follow the [Relay allowlist instructions](https://docs.reown.com/cloud/relay#allowlist).
+3. Set `REOWN_PROJECT_ID` in `.env.local` and restart the local server. For Vercel, add the same variable under **invoxa → Settings → Environment Variables → Production**, then redeploy. The ID is exposed to the browser as required by WalletConnect. Use an ID issued for this project.
+4. Keep `BASE_NETWORK=sepolia` to use Base Sepolia. Open INVOXA in the browser or installed app, then select **Connect wallet → Mobile wallet** and choose a wallet that supports the network. Follow the wallet prompts and return to the original INVOXA tab or installed app after connection and after signing. If the wallet does not switch you back automatically, use your browser or OS app switcher. For another device, use WalletConnect’s QR flow.
+
+The mobile catalog, wallet logos, and app links are provided by [Reown AppKit](https://docs.reown.com/appkit/next/core/installation). The original browser-wallet option is available independently. AppKit retains its own connected wallet session. INVOXA resumes an in-progress connection when the original tab becomes active or is reloaded. If a reload interrupted an outstanding signature request, select **Continue mobile sign-in** to request a fresh server challenge. Safari and the installed iOS app can use separate browser storage.
+
+WalletConnect pairs the wallet. The existing INVOXA SIWE endpoints issue and verify the signed challenge and set the same-origin HttpOnly session cookie. The only INVOXA flow data kept in browser storage is an expiring attempt marker. The mobile option is enabled only when the project ID is configured.
+
 ## Verification
 
 ```shell

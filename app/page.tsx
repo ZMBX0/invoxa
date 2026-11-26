@@ -5,12 +5,14 @@ import { currentMerchant } from "@/lib/auth/session";
 import { appConfig } from "@/lib/config";
 import { Brand, NetworkLabel, NetworkMark } from "@/components/ui/brand";
 import { ConnectWallet } from "@/components/wallet/connect-wallet";
+import { reownProjectId } from "@/lib/walletconnect/config";
 
 export default async function EntryPage() {
   await connection();
   const merchant = await currentMerchant();
   if (merchant) redirect("/overview");
-  const { chainId, network, databaseConfigured } = appConfig();
+  const { chainId, network, databaseConfigured, url } = appConfig();
+  const projectId = reownProjectId(process.env.REOWN_PROJECT_ID);
 
   return <div className="entry">
     <header className="entry-header">
@@ -23,7 +25,7 @@ export default async function EntryPage() {
           <h1>Get paid in<br className="desktop-break" /> stablecoins.</h1>
           <p>Create invoices. Share a link. Get paid directly to your wallet.</p>
           <div className="entry-actions">
-            {databaseConfigured ? <ConnectWallet chainId={chainId} /> :
+            {databaseConfigured ? <ConnectWallet chainId={chainId} origin={url.origin} projectId={projectId} /> :
               <div className="setup-note" role="status"><Info size={17} />
                 <span><strong>Workspace setup required</strong><br />Set up the database to connect a wallet.</span>
               </div>}
