@@ -130,8 +130,8 @@
   .entry-copy h1 { max-width: 365px; }
   .entry-copy > p { margin-top: 16px; }
   .entry-actions { margin-top: 21px; }
-  .entry-visual { min-height: 280px; }
-  .visual-example { top: 16px; left: 27px; }
+  .entry-visual { min-height: 324px; }
+  .visual-example { top: 16px; left: 42px; }
   .visual-stack { width: min(76%, 255px); margin-top: 3px; }
   .visual-invoice { padding: 14px; }
   .visual-doc-rows { margin-block: 10px; }
