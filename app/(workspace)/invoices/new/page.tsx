@@ -14,6 +14,6 @@ export default async function NewInvoicePage() {
     <Link className="back-link" href="/invoices"><ChevronLeft size={17} /> Invoices</Link>
     <PageHeading title="Create invoice" description="Set the terms and publish a shareable invoice link." />
     <InvoiceForm wallet={merchant.wallet} merchantName={merchant.display_name || shortWallet(merchant.wallet)}
-      network={networks[merchant.chain_id].label} />
+      network={networks[merchant.chain_id].label} currency={networks[merchant.chain_id].currency} />
   </>;
 }

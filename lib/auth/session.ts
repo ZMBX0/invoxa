@@ -6,11 +6,11 @@ import { redirect } from "next/navigation";
 import { appConfig } from "@/lib/config";
 import { db } from "@/lib/db/client";
 import { AppError } from "@/lib/http";
-import type { ChainId } from "@/lib/blockchain/networks";
+import { nileId, type ChainId } from "@/lib/blockchain/networks";
 
 export type Merchant = {
   id: string;
-  wallet: `0x${string}`;
+  wallet: string;
   display_name: string | null;
   created_at: Date;
   chain_id: ChainId;
@@ -46,7 +46,7 @@ export const currentMerchant = cache(async (): Promise<Merchant | null> => {
   const [merchant] = await sql<Merchant[]>`
     select u.id, u.wallet, u.display_name, u.created_at, s.chain_id
     from invoxa.sessions s join invoxa.users u on u.id = s.user_id
-    where s.id_hash = ${token} and s.expires_at > now() and s.chain_id = ${config.chainId}
+    where s.id_hash = ${token} and s.expires_at > now() and s.chain_id in (${config.chainId}, ${nileId})
   `;
   return merchant ?? null;
 });

@@ -9,6 +9,7 @@ export interface MobileWalletRuntime {
   openPicker(): Promise<void>;
   closePicker(): Promise<void>;
   switchNetwork(): Promise<void>;
+  sendPayment?(address: Address, token: Address, data: Hex): Promise<Hex>;
   sign(address: Address, message: string): Promise<Hex>;
 }
 

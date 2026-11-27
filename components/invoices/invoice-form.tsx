@@ -21,8 +21,8 @@ function previewAmount(amount: string) {
   try { return formatUsdc(parseUsdc(amount.trim())); } catch { return "—"; }
 }
 
-export function InvoiceForm({ wallet, merchantName, network, draft }: {
-  wallet: string; merchantName: string; network: string; draft?: Draft;
+export function InvoiceForm({ wallet, merchantName, network, currency, draft }: {
+  wallet: string; merchantName: string; network: string; currency: string; draft?: Draft;
 }) {
   const router = useRouter();
   const [fields, setFields] = useState<Fields>(draft?.fields ?? empty);
@@ -102,7 +102,7 @@ export function InvoiceForm({ wallet, merchantName, network, draft }: {
         <div className="field-row">
           <div className="field"><label htmlFor="amount">Amount</label>
             <div className="input-with-suffix"><input {...field("amount")} required inputMode="decimal" maxLength={20} placeholder="0.00" />
-              <span>USDC</span></div><FieldError id="amount-error" message={errors.amount} /></div>
+              <span>{currency}</span></div><FieldError id="amount-error" message={errors.amount} /></div>
           <div className="field"><label htmlFor="dueDate">Due date <span>Optional · UTC</span></label>
             <input {...field("dueDate")} type="date" />
             <FieldError id="dueDate-error" message={errors.dueDate} /></div>
@@ -124,7 +124,7 @@ export function InvoiceForm({ wallet, merchantName, network, draft }: {
           <div><h2>Invoice preview</h2>{draft && <p>{draft.number}</p>}</div></div>
         <div className="preview-body">
           <div className="preview-from"><span>From</span><strong>{merchantName}</strong></div>
-          <div className="preview-amount"><span>Amount due</span><strong>{previewAmount(fields.amount)} <small>USDC</small></strong></div>
+          <div className="preview-amount"><span>Amount due</span><strong>{previewAmount(fields.amount)} <small>{currency}</small></strong></div>
           <div className="preview-description"><span>Description</span><p>{fields.description.trim() || "—"}</p></div>
           <div className="preview-due"><span>Due date</span><strong>{displayDate(fields.dueDate || null)}</strong></div>
         </div>

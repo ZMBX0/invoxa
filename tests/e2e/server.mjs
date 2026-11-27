@@ -60,6 +60,7 @@ export default async function setup() {
   try {
     const migration = new URL("../../supabase/migrations/202611260001_foundation.sql", import.meta.url);
     await db.exec(await readFile(migration, "utf8"));
+    await db.exec(await readFile(new URL("../../supabase/migrations/202611270001_nile_checkout.sql", import.meta.url), "utf8"));
     await database.start();
     await new Promise((resolve, reject) => { rpc.once("error", reject); rpc.listen(0, host, resolve); });
     child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", host, "--port", String(appPort)], {
@@ -67,6 +68,8 @@ export default async function setup() {
       env: {
         ...process.env,
         APP_ORIGIN: origin,
+        ENABLE_BASE_SEPOLIA_PAYMENTS: "false",
+        ENABLE_TRON_NILE_PAYMENTS: "false",
         BASE_NETWORK: "sepolia",
         BASE_RPC_URL: "http://" + host + ":" + rpc.address().port,
         DATABASE_URL: "postgresql://postgres@" + host + ":" + databasePort + "/postgres",

@@ -10,11 +10,11 @@ import { signMessage } from "wagmi/actions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { networks, type ChainId } from "@/lib/blockchain/networks";
+import { networks, type EvmChainId } from "@/lib/blockchain/networks";
 import { mutate } from "@/lib/client-api";
 import { useMobileSignIn } from "./use-mobile-sign-in";
 
-type WalletSettings = { chainId: ChainId; origin: string; projectId?: string };
+type WalletSettings = { chainId: EvmChainId; origin: string; projectId?: string };
 
 function walletLogo(icon?: string) {
   // Render connector-provided SVGs only as images, never as document markup.

@@ -23,7 +23,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
     <Link className="back-link" href={"/invoices/" + invoice.id}><ChevronLeft size={17} /> {invoice.invoice_number}</Link>
     <PageHeading title="Edit draft" description="Update the details before sharing your invoice." />
     <InvoiceForm wallet={merchant.wallet} merchantName={merchant.display_name || shortWallet(merchant.wallet)}
-      network={networks[merchant.chain_id].label} draft={{
+      network={networks[merchant.chain_id].label} currency={networks[merchant.chain_id].currency} draft={{
         id: invoice.id,
         revision: invoice.revision,
         number: invoice.invoice_number,

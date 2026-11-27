@@ -3,11 +3,11 @@
 import { createAppKit } from "@reown/appkit";
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
 import { base, baseSepolia } from "@reown/appkit/networks";
-import { getConnection, signMessage, switchChain, watchConnection } from "wagmi/actions";
+import { getConnection, sendTransaction, signMessage, switchChain, watchConnection } from "wagmi/actions";
 import type { MobileWalletRuntime } from "@/lib/auth/mobile-wallet";
-import type { ChainId } from "@/lib/blockchain/networks";
+import type { EvmChainId } from "@/lib/blockchain/networks";
 
-type Settings = { chainId: ChainId; origin: string; projectId: string };
+type Settings = { chainId: EvmChainId; origin: string; projectId: string };
 let initialized: Promise<MobileWalletRuntime> | undefined;
 
 export function getMobileWallet(settings: Settings) {
@@ -77,6 +77,13 @@ async function initialize({ chainId, origin, projectId }: Settings): Promise<Mob
       const current = connection();
       if (!current) throw new Error("Connect your mobile wallet again.");
       await switchChain(config, { chainId, connector: current.connector });
+    },
+    async sendPayment(address, token, data) {
+      const current = connection();
+      if (!current || current.address.toLowerCase() !== address.toLowerCase() || current.chainId !== 84532 || chainId !== 84532) {
+        throw new Error("Use the same wallet on Base Sepolia to pay this invoice.");
+      }
+      return sendTransaction(config, { account: address, connector: current.connector, chainId, to: token, data, value: 0n });
     },
     async sign(address, message) {
       const current = connection();

@@ -14,6 +14,26 @@ export type Payment = {
   confirmed_at: Date;
 };
 
+export async function getPublicReceipt(publicId: string) {
+  const [receipt] = await db()<{ transaction_hash: string }[]>`
+    select p.transaction_hash from invoxa.payments p join invoxa.invoices i
+      on i.id = p.invoice_id and i.chain_id = p.chain_id
+    where i.public_id = ${publicId} and i.published_at is not null and i.status = 'paid'
+      and p.recipient = i.recipient and p.amount_atomic = i.amount_atomic and p.token = i.token
+    order by p.confirmed_at desc limit 1
+  `;
+  return receipt ?? null;
+}
+
+export async function listPaymentReviews(merchant: Merchant, invoiceId: string) {
+  return db()<{ transaction_hash: string | null; review_reason: string; updated_at: Date }[]>`
+    select r.transaction_hash, r.review_reason, r.updated_at
+    from invoxa.payment_review r join invoxa.invoices i on i.id = r.invoice_id and i.chain_id = r.chain_id
+    where i.user_id = ${merchant.id} and r.chain_id = ${merchant.chain_id} and r.invoice_id = ${invoiceId}
+    order by r.updated_at desc limit 10
+  `;
+}
+
 export async function listPayments(merchant: Merchant, options: { invoiceId?: string; page?: number } = {}) {
   const sql = db();
   const size = 20;

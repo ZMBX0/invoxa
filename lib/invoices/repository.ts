@@ -46,13 +46,13 @@ export async function getInvoice(merchant: Merchant, id: string) {
   return invoice ?? null;
 }
 
-export async function getPublicInvoice(publicId: string, chainId: ChainId) {
+export async function getPublicInvoice(publicId: string) {
   const sql = db();
   const [invoice] = await sql<PublicInvoice[]>`
     select invoice_number, merchant_name, description, recipient, chain_id, amount_atomic::text,
       due_date::text, effective_status as status, created_at, published_at
     from invoxa.invoice_read
-    where public_id = ${publicId} and chain_id = ${chainId} and published_at is not null
+    where public_id = ${publicId} and published_at is not null
   `;
   return invoice ?? null;
 }

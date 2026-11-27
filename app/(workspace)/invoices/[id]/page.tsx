@@ -4,9 +4,9 @@ import { notFound } from "next/navigation";
 import { ArrowDownLeft, ArrowUpRight, ChevronLeft, Link2, Pencil } from "lucide-react";
 import { requireMerchant } from "@/lib/auth/session";
 import { appConfig } from "@/lib/config";
-import { networks } from "@/lib/blockchain/networks";
+import { networks, transactionUrl } from "@/lib/blockchain/networks";
 import { getInvoice } from "@/lib/invoices/repository";
-import { listPayments } from "@/lib/payments/repository";
+import { listPayments, listPaymentReviews } from "@/lib/payments/repository";
 import { formatUsdc } from "@/lib/invoices/money";
 import { canCancel, displayDate } from "@/lib/invoices/status";
 import { invoiceIdSchema } from "@/lib/validation/schemas";
@@ -28,7 +28,9 @@ export default async function InvoiceDetails({ params, searchParams }: {
   if (!invoice) notFound();
 
   const page = pageNumber((await searchParams).page);
-  const { payments, hasMore } = await listPayments(merchant, { invoiceId: invoice.id, page });
+  const [{ payments, hasMore }, reviews] = await Promise.all([
+    listPayments(merchant, { invoiceId: invoice.id, page }), listPaymentReviews(merchant, invoice.id),
+  ]);
   const privatePath = "/invoices/" + invoice.id;
   const publicPath = invoice.public_id ? "/i/" + invoice.public_id : null;
   const link = publicPath ? new URL(publicPath, appConfig().url).href : null;
@@ -49,7 +51,7 @@ export default async function InvoiceDetails({ params, searchParams }: {
         <div className="panel-heading"><h2>Invoice details</h2></div>
         <div className="details-body">
           <div className="details-amount"><span>Invoice amount</span>
-            <strong>{formatUsdc(invoice.amount_atomic)} <small>USDC</small></strong></div>
+            <strong>{formatUsdc(invoice.amount_atomic)} <small>{network.currency}</small></strong></div>
           <dl className="definition-list">
             <div><dt>Description</dt><dd className="multiline">{invoice.description}</dd></div>
             <div><dt>Client</dt><dd>{invoice.client_name || "—"}{invoice.client_email && <small className="client-email">{invoice.client_email}</small>}</dd></div>
@@ -79,6 +81,14 @@ export default async function InvoiceDetails({ params, searchParams }: {
         </section>
       </div>
     </div>
+    {reviews.length > 0 && <section className="panel">
+      <div className="panel-heading"><h2>Payments needing review</h2></div>
+      <div className="details-body"><dl className="definition-list">{reviews.map((review, index) =>
+        <div key={index}><dt>{displayDate(review.updated_at)}</dt><dd>{review.review_reason}
+          {review.transaction_hash && <>{" "}<a className="text-link" target="_blank" rel="noreferrer"
+            href={transactionUrl(invoice.chain_id, review.transaction_hash)}>View transaction</a></>}</dd></div>
+      )}</dl></div>
+    </section>}
     <section className="panel">
       <div className="panel-heading"><h2>Related payments</h2></div>
       {payments.length ? <PaymentTable payments={payments} related /> :

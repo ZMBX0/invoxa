@@ -5,8 +5,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowDownLeft, ChevronRight, FileText, LayoutGrid, Menu, Settings, Wallet, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { shortWallet } from "@/lib/blockchain/networks";
-import { Brand, NetworkLabel } from "@/components/ui/brand";
+import { shortWallet, type ChainId, type EvmChainId } from "@/lib/blockchain/networks";
+import { Brand } from "@/components/ui/brand";
+import { NetworkSelector } from "@/components/ui/network-selector";
 import { SignOut } from "@/components/ui/client-controls";
 
 const links = [
@@ -16,9 +17,9 @@ const links = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
-type NavProps = { wallet: string; network: string };
+type NavProps = { wallet: string; active: ChainId; baseChain: EvmChainId };
 
-function Sidebar({ wallet, network, close }: NavProps & { close?: () => void }) {
+function Sidebar({ wallet, active, baseChain, close }: NavProps & { close?: () => void }) {
   const pathname = usePathname();
   return <div className="sidebar-content">
     <Link className="sidebar-brand" aria-label="INVOXA overview" href="/overview" onClick={close}><Brand /></Link>
@@ -35,7 +36,7 @@ function Sidebar({ wallet, network, close }: NavProps & { close?: () => void }) 
       <div className="sidebar-wallet"><div className="sidebar-avatar"><Wallet size={17} /></div>
         <div><strong>{shortWallet(wallet)}</strong><span>Connected wallet</span></div>
       </div>
-      <div className="sidebar-chain"><NetworkLabel label={network} /></div>
+      <div className="sidebar-chain"><NetworkSelector active={active} baseChain={baseChain} /></div>
       <SignOut sidebar />
     </div>
   </div>;
@@ -62,11 +63,11 @@ export function WorkspaceNav(props: NavProps) {
   </>;
 }
 
-export function WorkspaceBar({ network }: { network: string }) {
+export function WorkspaceBar({ active, baseChain }: { active: ChainId; baseChain: EvmChainId }) {
   const pathname = usePathname();
   const section = links.find(({ href }) => pathname === href || pathname.startsWith(href + "/"));
   return <div className="workspace-bar">
     <div className="workspace-crumb"><span>Workspace</span><ChevronRight size={13} /><strong>{section?.label}</strong></div>
-    <NetworkLabel label={network} />
+    <NetworkSelector active={active} baseChain={baseChain} />
   </div>;
 }

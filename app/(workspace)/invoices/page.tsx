@@ -17,7 +17,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const filtered = Boolean(filters.search || filters.status);
 
   return <>
-    <PageHeading title="Invoices" description="Create, share, and manage your USDC invoices."
+    <PageHeading title="Invoices" description="Create, share, and manage your stablecoin invoices."
       action={<Link className="button button-primary" href="/invoices/new"><Plus size={18} /> Create invoice</Link>} />
     <section className="panel" aria-label="Invoice list">
       <form key={filters.search + "|" + (filters.status || "")} className="table-toolbar" action="/invoices" method="get" role="search">

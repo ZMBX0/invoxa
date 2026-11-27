@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowDownLeft, ArrowRight, CircleCheck, Clock3, FileText, Plus } from "lucide-react";
 import { requireMerchant } from "@/lib/auth/session";
 import { overview } from "@/lib/invoices/repository";
+import { networks } from "@/lib/blockchain/networks";
 import { formatUsdc } from "@/lib/invoices/money";
 import { InvoiceTable } from "@/components/invoices/invoice-table";
 import { EmptyState, PageHeading } from "@/components/ui/primitives";
@@ -13,8 +14,8 @@ export default async function OverviewPage() {
   const merchant = await requireMerchant();
   const { received, outstanding, paid, recent } = await overview(merchant);
   const metrics = [
-    { label: "Total received", value: (BigInt(received) > 0n ? "+" : "") + formatUsdc(received), unit: "USDC", amountClass: "amount-incoming", icon: ArrowDownLeft, color: "green" },
-    { label: "Outstanding amount", value: formatUsdc(outstanding), unit: "USDC", amountClass: "invoice-total", icon: Clock3, color: "blue" },
+    { label: "Total received", value: (BigInt(received) > 0n ? "+" : "") + formatUsdc(received), unit: networks[merchant.chain_id].currency, amountClass: "amount-incoming", icon: ArrowDownLeft, color: "green" },
+    { label: "Outstanding amount", value: formatUsdc(outstanding), unit: networks[merchant.chain_id].currency, amountClass: "invoice-total", icon: Clock3, color: "blue" },
     { label: "Paid invoices", value: BigInt(paid).toLocaleString("en-US"), unit: "", amountClass: "", icon: CircleCheck, color: "purple" },
   ];
 

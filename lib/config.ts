@@ -1,5 +1,5 @@
 import "server-only";
-import { networks, type ChainId } from "@/lib/blockchain/networks";
+import { networks, type EvmChainId } from "@/lib/blockchain/networks";
 
 function appUrl() {
   const url = new URL(process.env.APP_ORIGIN || "http://localhost:3000");
@@ -14,7 +14,7 @@ function appUrl() {
 export function appConfig() {
   const mode = process.env.BASE_NETWORK || "sepolia";
   if (mode !== "mainnet" && mode !== "sepolia") throw new Error("Invalid BASE_NETWORK.");
-  const chainId: ChainId = mode === "mainnet" ? 8453 : 84532;
+  const chainId: EvmChainId = mode === "mainnet" ? 8453 : 84532;
   return {
     url: appUrl(),
     chainId,

@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { getPublicInvoice } from "@/lib/invoices/repository";
+import { AppError, endpoint, json, readJson, requestBucket, throttle } from "@/lib/http";
+import { addressSchema, publicIdSchema } from "@/lib/validation/schemas";
+import { nileId } from "@/lib/blockchain/networks";
+import { tronAddress } from "@/lib/blockchain/tron-address";
+import { checkoutEnabled, getAttempt, reconcileAttempt, startAttempt, submitBase, submitNile } from "@/lib/payments/direct";
+
+type Context = { params: Promise<{ publicId: string }> };
+const reference = z.string().regex(/^[0-9a-f]{64}$/);
+const input = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("start"), payer: z.string().max(42) }),
+  z.object({ action: z.literal("status"), reference }),
+  z.object({ action: z.literal("submit-base"), reference, hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
+  z.object({ action: z.literal("submit-nile"), reference,
+    hash: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-fA-F]{130}$/) }),
+]);
+
+export const POST = endpoint<Context>(async (request, context) => {
+  const publicId = publicIdSchema.safeParse((await context.params).publicId);
+  if (!publicId.success) throw new AppError(404, "not_found", "Invoice not found.");
+  const data = await readJson(request, input);
+  const bucket = requestBucket(request);
+  await throttle("checkout-" + data.action, bucket, bucket === "shared" ? 300 : 90);
+  if (data.action === "start") {
+    const invoice = await getPublicInvoice(publicId.data);
+    if (!invoice || !checkoutEnabled(invoice.chain_id)) throw new AppError(404, "not_available", "Online checkout is unavailable.");
+    let payer: string;
+    try { payer = invoice.chain_id === nileId ? tronAddress(data.payer) : addressSchema.parse(data.payer).toLowerCase(); }
+    catch { throw new AppError(400, "invalid_payer", "Enter a wallet address for this invoice’s network."); }
+    await throttle("checkout-invoice", publicId.data, 25);
+    return json(await startAttempt(publicId.data, payer));
+  }
+  if (!process.env.PAYMENT_DATABASE_URL) throw new AppError(404, "not_available", "Online checkout is unavailable.");
+  const attempt = await getAttempt(publicId.data, data.reference);
+  if (data.action !== "status" && !checkoutEnabled(attempt.chain_id)) {
+    throw new AppError(409, "checkout_unavailable", "Online checkout is unavailable. A previously sent payment can still be checked.");
+  }
+  if (data.action === "submit-base") return json(await submitBase(attempt, data.hash.toLowerCase()));
+  if (data.action === "submit-nile") return json(await submitNile(attempt, data.hash, data.signature));
+  return json(await reconcileAttempt(attempt));
+});

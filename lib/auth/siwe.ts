@@ -53,7 +53,7 @@ export async function verifyChallenge(signature: Hex) {
   const sql = db();
   const [challenge] = await sql<Challenge[]>`
     select nonce, wallet, message from invoxa.auth_nonces
-    where id_hash = ${tokenHash} and expires_at > now()
+    where id_hash = ${tokenHash} and chain_id is null and expires_at > now()
   `;
   if (!challenge) throw invalidChallenge();
 
@@ -86,7 +86,7 @@ export async function verifyChallenge(signature: Hex) {
   const session = newToken();
   const oldSession = await cookieHash("session");
   await sql.begin(async (tx) => {
-    const [consumed] = await tx`delete from invoxa.auth_nonces where id_hash = ${tokenHash} and expires_at > now() returning id_hash`;
+    const [consumed] = await tx`delete from invoxa.auth_nonces where id_hash = ${tokenHash} and chain_id is null and expires_at > now() returning id_hash`;
     if (!consumed) throw invalidChallenge();
 
     await tx`insert into invoxa.users (wallet) values (${challenge.wallet}) on conflict (wallet) do nothing`;

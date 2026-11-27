@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { ChainId } from "@/lib/blockchain/networks";
+import type { EvmChainId } from "@/lib/blockchain/networks";
 import { createMobileSignIn } from "@/lib/auth/mobile-wallet";
 import { mutate } from "@/lib/client-api";
 
@@ -16,7 +16,7 @@ function sessionStorageValue(key: string, next?: string | null) {
   return null;
 }
 
-export function useMobileSignIn(chainId: ChainId, origin: string, projectId?: string) {
+export function useMobileSignIn(chainId: EvmChainId, origin: string, projectId?: string) {
   const flow = useMemo(() => {
     const key = "invoxa.walletconnect.login.v1." + chainId + "." + projectId;
     return createMobileSignIn({

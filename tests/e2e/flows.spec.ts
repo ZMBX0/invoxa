@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
+import { TronWeb, Trx } from "tronweb";
 
 const origin = "http://127.0.0.1:3087";
 const headers = { Origin: origin };
@@ -17,6 +18,57 @@ async function authenticate(request: APIRequestContext) {
   expect(response.status(), await response.text()).toBe(200);
   return { challenge, signature };
 }
+
+test("TRON Nile signs in, rejects replay and shows the correct currency", async ({ page }) => {
+  const account = TronWeb.createRandom();
+  await page.goto("/");
+  await page.getByRole("combobox", { name: "Invoice network" }).selectOption("19501");
+  await expect(page).toHaveURL(/network=tron-nile/);
+  await expect(page.getByText("INVOICING ON TRON NILE", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.getByRole("button", { name: "TronLink", exact: true })).toBeVisible();
+  await expect.poll(() => page.locator('img[src="/wallets/tronlink.png"]').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+
+  const challenge = await page.request.post("/api/auth/tron/challenge", { headers, data: { address: account.address } });
+  expect(challenge.status(), await challenge.text()).toBe(200);
+  const { message } = await challenge.json();
+  const signature = Trx.signMessageV2(message, account.privateKey.slice(2));
+  const wrong = Trx.signMessageV2(message + " altered", account.privateKey.slice(2));
+  const invalid = await page.request.post("/api/auth/tron/verify", { headers, data: { signature: wrong } });
+  expect(invalid.status(), await invalid.text()).toBe(401);
+  const verified = await page.request.post("/api/auth/tron/verify", { headers, data: { signature } });
+  expect(verified.status(), await verified.text()).toBe(200);
+  const replay = await page.request.post("/api/auth/tron/verify", { headers, data: { signature } });
+  expect(replay.status()).toBe(401);
+  const create = await page.request.post("/api/invoices", { headers, data: {
+    amount: "1.230041", description: "Nile test invoice", requestId: randomUUID(), intent: "publish",
+  } });
+  expect(create.status(), await create.text()).toBe(201);
+  const { id } = await create.json();
+  await page.goto("/invoices/" + id);
+  await expect(page.getByText("1.230041 USDT", { exact: true })).toBeVisible();
+});
+
+test("TronLink callback resumes only the browser that initiated the sign-in", async ({ browser, request }) => {
+  const context = await browser.newContext();
+  try {
+    const account = TronWeb.createRandom();
+    const start = await context.request.post("/api/auth/tron/challenge", { headers, data: { address: account.address, mobile: true } });
+    expect(start.status(), await start.text()).toBe(200);
+    const { message, actionId } = await start.json();
+    const signature = Trx.signMessageV2(message, account.privateKey.slice(2));
+    const callback = await request.post("/api/auth/tron/callback", { data: { actionId, code: 0, signedData: signature } });
+    expect(callback.status(), await callback.text()).toBe(200);
+    expect(callback.headers()["set-cookie"]).toBeUndefined();
+    const stranger = await request.post("/api/auth/tron/verify", { headers, data: {} });
+    expect(stranger.status()).toBe(401);
+    const resume = await context.request.post("/api/auth/tron/verify", { headers, data: {} });
+    expect(resume.status(), await resume.text()).toBe(200);
+    expect(await resume.json()).toEqual({ ok: true });
+  } finally {
+    await context.close();
+  }
+});
 
 async function injectWallet(page: Page) {
   const account = wallet();

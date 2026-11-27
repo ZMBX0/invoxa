@@ -15,7 +15,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   const page = pageNumber((await searchParams).page);
   const { payments, hasMore } = await listPayments(merchant, { page });
   return <>
-    <PageHeading title="Payments" description="View confirmed USDC transactions for your invoices." />
+    <PageHeading title="Payments" description={`View confirmed ${networks[merchant.chain_id].currency} transactions for your invoices.`} />
     <section className="panel">
       <div className="panel-heading"><h2>Transaction history</h2><NetworkLabel label={networks[merchant.chain_id].label} /></div>
       {payments.length ? <PaymentTable payments={payments} /> :

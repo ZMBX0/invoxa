@@ -11,4 +11,6 @@
 
 ## Payment boundary
 
-Only a trusted settlement process may write attempts or confirmed payment events. Add and provision its separate role in the transaction-verification phase. At that point, retain the existing uniqueness checks and enforce that the proof binds the intended invoice, chain, native token, recipient, exact amount, and onchain transfer. Review confirmation and reorg handling with the selected provider. See [Payment integration](PAYMENTS.md).
+TRON signs a stored TIP-191 challenge containing the application origin, address, Nile chain ID, a random nonce, and expiration. A TronLink callback can mark a mobile challenge approved only after signature recovery. The initiating HTTP-only challenge cookie is still required to consume that challenge and open a session. Callback bodies are bounded and rate-limited.
+
+Only the separate settlement role can write attempts or confirmed payment events. The verifier requires a finalized direct token transfer bound to the invoice attempt. It checks the payer, recipient, contract, integer amount, call and event, then writes the payment and updates the locked invoice atomically. See [Payment integration](PAYMENTS.md).

@@ -2,10 +2,10 @@ const SCALE = 1_000_000n;
 const MAX_BIGINT = 9_223_372_036_854_775_807n;
 
 export function parseUsdc(amount: string): bigint {
-  if (!/^\d{1,13}(?:\.\d{1,6})?$/.test(amount)) throw new Error("Enter a USDC amount with up to 6 decimal places.");
+  if (!/^\d{1,13}(?:\.\d{1,6})?$/.test(amount)) throw new Error("Enter an amount with up to 6 decimal places.");
   const [whole, fraction = ""] = amount.split(".");
   const atomic = BigInt(whole) * SCALE + BigInt(fraction.padEnd(6, "0"));
-  if (atomic < 1n || atomic > MAX_BIGINT) throw new Error("Enter an amount between 0.000001 and 9223372036854.775807 USDC.");
+  if (atomic < 1n || atomic > MAX_BIGINT) throw new Error("Enter an amount between 0.000001 and 9223372036854.775807.");
   return atomic;
 }
 

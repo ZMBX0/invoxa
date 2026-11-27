@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight, FileText } from "lucide-react";
 import type { Invoice } from "@/lib/invoices/repository";
+import { networks } from "@/lib/blockchain/networks";
 import { formatUsdc } from "@/lib/invoices/money";
 import { displayDate } from "@/lib/invoices/status";
 import { StatusBadge } from "@/components/ui/primitives";
@@ -22,7 +23,7 @@ export function InvoiceTable({ invoices, compact = false }: { invoices: Invoice[
         </Link>
       </td>
       <td role="cell" className="table-client">{invoice.client_name || "—"}</td>
-      <td role="cell" className="table-amount align-end"><strong>{formatUsdc(invoice.amount_atomic)}</strong> <small>USDC</small></td>
+      <td role="cell" className="table-amount align-end"><strong>{formatUsdc(invoice.amount_atomic)}</strong> <small>{networks[invoice.chain_id].currency}</small></td>
       <td role="cell" className="table-status"><StatusBadge status={invoice.status} /></td>
       {!compact && <td role="cell" className="table-date created"><span>Created </span>{displayDate(invoice.created_at)}</td>}
       <td role="cell" className="table-date due"><span>Due </span>{displayDate(invoice.due_date)}</td>

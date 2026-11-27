@@ -180,6 +180,15 @@ code { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .public-definition dt { font-size: 13px; }
 .public-wallet code { font-size: 12px; }
 .public-checkout { padding: 15px 26px 26px; }
+.network-selector { color: var(--text); background: white; border: 1px solid #dce0eb; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 650; padding: 7px 8px; max-width: 100%; }
+.wallet-manual, .checkout-actions { display: grid; gap: 10px; }
+.wallet-manual summary { cursor: pointer; }
+.wallet-manual label, .wallet-manual input, .wallet-manual .button { margin-top: 8px; }
+.checkout-actions .button { justify-self: start; }
+.checkout-actions input { max-width: 100%; }
+.checkout-actions form { display: grid; gap: 8px; }
+.checkout-actions p { font-size: 13px; }
+.receipt-link { display: inline-block; margin-top: 10px; }
 .checkout-notice { display: flex; gap: 11px; align-items: flex-start; padding: 14px; background: #f4f5f7; border: 1px solid #e4e5eb; border-radius: 8px; color: #454856; }
 .checkout-notice h2 { color: var(--text); font-size: 13px; font-weight: 650; }
 .checkout-notice p { font-size: 12px; margin-top: 3px; }
