@@ -7,6 +7,8 @@ import type { Types } from "tronweb";
 import { networks, nileId, transactionUrl } from "@/lib/blockchain/networks";
 import { tronLinkUrl } from "@/lib/blockchain/tron-link";
 import { mutate } from "@/lib/client-api";
+import { WalletConnectPanel } from "@/components/wallet/walletconnect-panel";
+import { walletPairing } from "@/components/wallet/walletconnect-pairing";
 
 type Attempt = { reference: string; hash?: string; baseSubmitted?: boolean };
 type Status = { status: string; hash?: string; reason?: string };
@@ -25,6 +27,8 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const [canPoll, setCanPoll] = useState(true);
   const [error, setError] = useState("");
   const [manualHash, setManualHash] = useState("");
+  const [pairing, setPairing] = useState(false);
+  const pairSettings = projectId ? { origin, chainId, projectId } : undefined;
   const [payer, setPayer] = useState("");
   const [tronUrl, setTronUrl] = useState("");
   const sending = useRef(false);
@@ -112,10 +116,11 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
       const wallet = await getMobileWallet({ chainId: 84532, origin, projectId });
       const account = wallet.account();
       if (!account) {
+        setPairing(true);
         await wallet.openPicker();
-        setError("Approve the connection in your wallet, return here, then select Pay with mobile wallet again.");
         return;
       }
+      setPairing(false);
       if (account.chainId !== 84532) await wallet.switchNetwork();
       const prepared = await begin(account.address);
       remember({ reference: prepared.reference });
@@ -143,6 +148,16 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   }
 
   async function nile(wallet: "tronlink" | "walletconnect") {
+    if (wallet === "walletconnect" && pairSettings) {
+      const pair = walletPairing(pairSettings);
+      await pair.ready();
+      if (!pair.current()) {
+        setPairing(true);
+        await pair.open();
+        return;
+      }
+      setPairing(false);
+    }
     const { connectTron } = await import("@/components/wallet/tron-runtime");
     const connection = await connectTron(wallet, origin, projectId);
     const prepared = await begin(connection.address);
@@ -203,6 +218,13 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
           onClick={() => void run(() => base(true))}>Pay with mobile wallet</button>}
       </>}
     </>}
+    {pairing && pairSettings && <div className="checkout-actions">
+      <WalletConnectPanel settings={pairSettings} />
+      <button type="button" className="text-link" onClick={() => {
+        walletPairing(pairSettings).close();
+        setPairing(false);
+      }}>Close WalletConnect</button>
+    </div>}
     {tronUrl && !terminal && <a className="button button-primary" href={tronUrl}>Approve and send in TronLink</a>}
     {busy && <p role="status">Continue in your wallet.</p>}
     {attempt && !terminal && <p role="status">{attempt.hash

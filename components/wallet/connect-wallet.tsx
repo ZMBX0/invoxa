@@ -12,6 +12,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { networks, type EvmChainId } from "@/lib/blockchain/networks";
 import { mutate } from "@/lib/client-api";
+import { WalletConnectPanel } from "./walletconnect-panel";
 import { useMobileSignIn } from "./use-mobile-sign-in";
 
 type WalletSettings = { chainId: EvmChainId; origin: string; projectId?: string };
@@ -70,7 +71,7 @@ function ConnectDialog({ chainId, origin, projectId }: WalletSettings) {
     }
   }
 
-  return <Dialog.Root open={phase !== "picker" && (open || phase !== "idle")} onOpenChange={(value) => {
+  return <Dialog.Root open={open || phase !== "idle"} onOpenChange={(value) => {
     if (!canClose) return;
     setOpen(value);
     setError("");
@@ -104,6 +105,7 @@ function ConnectDialog({ chainId, origin, projectId }: WalletSettings) {
               <ArrowRight size={15} className="wallet-arrow" />}
           </button>}
         </div>}
+        {phase === "picker" && projectId && <WalletConnectPanel settings={{ chainId, origin, projectId }} />}
         {phase === "loading" && <p className="dialog-status" role="status">Loading mobile wallets…</p>}
         {phase === "waiting" && <p className="dialog-status" role="status">
           Approve the connection in your wallet, then return to this INVOXA window.

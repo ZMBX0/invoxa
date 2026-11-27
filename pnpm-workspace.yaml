@@ -9,7 +9,10 @@ allowBuilds:
   esbuild: true
   sharp: true
   unrs-resolver: true
-  '@reown/appkit': false
   bufferutil: false
   utf-8-validate: false
-
+minimumReleaseAgeExclude:
+  - '@walletconnect/core@2.26.1'
+  - '@walletconnect/sign-client@2.26.1'
+  - '@walletconnect/types@2.26.1'
+  - '@walletconnect/utils@2.26.1'

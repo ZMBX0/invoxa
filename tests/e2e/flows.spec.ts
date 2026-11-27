@@ -144,50 +144,74 @@ test("wallet dialog displays the announced logo and keeps a scrollable mobile la
   await expect(dialog.locator(".wallet-dialog-mark")).toHaveCSS("background-color", "rgb(0, 64, 255)");
 });
 
-test("opens the Reown catalog from the branded dialog in a mobile browser", async ({ browser }) => {
-  test.skip(!process.env.REOWN_PROJECT_ID, "Reown fixture not enabled");
-  const context = await browser.newContext({
-    isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
-    userAgent: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-  });
-  try {
-    const page = await context.newPage();
-    const walletName = "Fixture Mobile Wallet";
-    const iconImage = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#0040FF"/></svg>';
-    await page.route(/https:\/\/api\.web3modal\.(org|com)\//, async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      const headers = { "access-control-allow-origin": "*" };
-      if (/Image\//.test(path)) {
-        await route.fulfill({ headers, contentType: "image/svg+xml", body: iconImage });
-        return;
-      }
-      if (path === "/getWallets") {
-        await route.fulfill({ headers, json: { count: 1, data: [{
-          id: "fixture-wallet", name: walletName, image_id: "fixture-logo",
-          mobile_link: "fixture-wallet://", chains: ["eip155:84532"],
-        }] } });
-        return;
-      }
-      await route.fulfill({ headers, json: {
-        features: [], planLimits: { tier: "none", isAboveMauLimit: false, isAboveRpcLimit: false },
-      } });
-    });
-    await page.routeWebSocket(/wss:\/\/relay\.walletconnect\.(org|com)/, (socket) => {
-      socket.onMessage((payload) => {
-        const body = JSON.parse(payload.toString());
-        if (body.id !== undefined) socket.send(JSON.stringify({ id: body.id, jsonrpc: "2.0", result: true }));
-      });
-    });
-    await page.goto("/");
-    await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
-    await expect(page.getByRole("dialog").getByText("Connect your wallet", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Mobile wallet", exact: true }).click();
-    await expect(page.getByText(walletName, { exact: true }).first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole("heading", { name: "Connect your wallet", exact: true })).not.toBeVisible();
-    await expect(page.getByRole("button", { name: walletName }).locator("wui-wallet-image")).toBeVisible();
-  } finally {
-    await context.close();
+test("Nile wallet options are separate and the address fallback is hidden until needed", async ({ page }) => {
+  await page.goto("/?network=tron-nile");
+  await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "TronLink", exact: true })).toBeVisible();
+  if (process.env.REOWN_PROJECT_ID) {
+    await expect(dialog.getByRole("button", { name: "TokenPocket", exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "WalletConnect", exact: true })).toBeVisible();
   }
+  await expect(dialog.getByRole("textbox", { name: "TRON Nile wallet address" })).toHaveCount(0);
+  await expect(dialog.getByText("Open INVOXA inside TronLink")).toHaveCount(0);
+});
+
+test("desktop TronLink identifies an official Nile node when the genesis RPC fails", async ({ page }) => {
+  const account = TronWeb.createRandom();
+  await page.exposeFunction("signInvoxaTronMessage", (message: string) => Trx.signMessageV2(message, account.privateKey.slice(2)));
+  await page.addInitScript(({ address }) => {
+    const injected = window as typeof window & { signInvoxaTronMessage: (message: string) => Promise<string> };
+    const provider = {
+      isTronLink: true, on() {}, removeListener() {},
+      tronWeb: {
+        defaultAddress: { base58: address }, fullNode: { host: "https://nile.trongrid.io/" },
+        trx: {
+          getBlockByNumber: async () => { throw new Error("Network Error"); },
+          signMessageV2: injected.signInvoxaTronMessage,
+        },
+      },
+      async request({ method }: { method: string }) {
+        if (method === "eth_requestAccounts") return [address];
+        throw new Error("Method not supported");
+      },
+    };
+    Object.defineProperty(window, "tron", { value: provider });
+    window.addEventListener("TIP6963:requestProvider", () => window.dispatchEvent(new CustomEvent("TIP6963:announceProvider", {
+      detail: { info: { name: "TronLink", rdns: "org.tronlink.www" }, provider },
+    })));
+  }, { address: account.address });
+  await page.goto("/?network=tron-nile");
+  await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
+  await page.getByRole("button", { name: "TronLink", exact: true }).click();
+  await expect(page).toHaveURL(origin + "/overview");
+});
+
+test("mobile TronLink discovers the address through login and only signs in after the second callback", async ({ browser, request }) => {
+  const mobile = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
+    userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36" });
+  try {
+    const page = await mobile.newPage();
+    const account = TronWeb.createRandom();
+    await page.goto("/?network=tron-nile");
+    await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
+    await page.getByRole("button", { name: "TronLink", exact: true }).click();
+    const login = await page.getByRole("link", { name: "Open TronLink", exact: true }).getAttribute("href");
+    const payload = JSON.parse(new URL(login!).searchParams.get("param")!);
+    expect(payload).toMatchObject({ action: "login", chainId: "0xcd8690dc" });
+    const callback = await request.post("/api/auth/tron/callback", { data: { actionId: payload.actionId, code: 0, address: account.address } });
+    expect(callback.status()).toBe(200);
+    expect((await mobile.request.post("/api/auth/tron/verify", { headers, data: {} })).status()).toBe(401);
+    expect((await request.post("/api/auth/tron/discover", { headers, data: { action: "status" } })).status()).toBe(401);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const sign = await page.getByRole("link", { name: "Sign in TronLink", exact: true }).getAttribute("href");
+    const approval = JSON.parse(new URL(sign!).searchParams.get("param")!);
+    expect(approval).toMatchObject({ action: "sign", signType: "signStr", loginAddress: account.address });
+    expect((await request.post("/api/auth/tron/callback", { data: { actionId: approval.actionId, code: 0,
+      signedData: Trx.signMessageV2(approval.message, account.privateKey.slice(2)) } })).status()).toBe(200);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page).toHaveURL(origin + "/overview");
+  } finally { await mobile.close(); }
 });
 
 test("wallet SIWE, draft editing, publication, public checkout, cancellation and sign-out", async ({ page, browser, context }, testInfo) => {

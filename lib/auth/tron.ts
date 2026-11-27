@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { Trx } from "tronweb";
-import { nileChainId, nileId } from "@/lib/blockchain/networks";
+import { networks, nileChainId, nileId } from "@/lib/blockchain/networks";
 import { tronAddress } from "@/lib/blockchain/tron-address";
 import { appConfig } from "@/lib/config";
 import { db } from "@/lib/db/client";
@@ -55,8 +55,47 @@ function validProof(challenge: Challenge, signature: string) {
   }
 }
 
+// Discovery only supplies an untrusted wallet address for the next signing step.
+const discovery = "invoxa:tronlink:discover:v1";
+const discovered = "invoxa:tronlink:discovered:v1";
+const discoveryKey = (nonce: string) => hashToken(discovery + ":" + nonce);
+
+export async function issueTronDiscovery() {
+  const actionId = randomUUID();
+  const nonce = actionId.replaceAll("-", "");
+  const token = newToken();
+  const previous = await cookieHash("challenge");
+  await db().begin(async (tx) => {
+    if (previous) await tx`delete from invoxa.auth_nonces where id_hash = ${previous}`;
+    await tx`delete from invoxa.auth_nonces where id_hash in
+      (select id_hash from invoxa.auth_nonces where expires_at <= now() limit 100)`;
+    // No account is bound yet. The contract address is a placeholder and cannot authorize sign-in.
+    await tx`insert into invoxa.auth_nonces (id_hash, nonce, wallet, message, expires_at, chain_id, mobile_action)
+      values (${hashToken(token)}, ${nonce}, ${networks[nileId].token}, ${discovery},
+        now() + ${challengeTtl} * interval '1 second', ${nileId}, true)`;
+  });
+  return { actionId, token };
+}
+
+export async function getTronDiscovery() {
+  const cookie = await cookieHash("challenge");
+  if (!cookie) throw expired();
+  const sql = db();
+  const [request] = await sql<Pick<Challenge, "nonce" | "mobile_result">[]>`
+    select nonce, mobile_result from invoxa.auth_nonces where id_hash = ${cookie}
+      and message = ${discovery} and chain_id = ${nileId} and expires_at > now()
+  `;
+  if (!request) throw expired();
+  if (request.mobile_result === 2) throw new AppError(409, "wallet_rejected", "TronLink did not approve the connection.");
+  const [result] = await sql<{ wallet: string }[]>`
+    select wallet from invoxa.auth_nonces where id_hash = ${discoveryKey(request.nonce)}
+      and message = ${discovered} and expires_at > now()
+  `;
+  return result ? { address: result.wallet } : { pending: true };
+}
+
 // Wallet callbacks never issue a session. Only the initiating browser may consume the verified challenge.
-export async function acceptTronCallback(actionId: string, code: number, signature?: string) {
+export async function acceptTronCallback(actionId: string, code: number, signature?: string, address?: string) {
   const nonce = actionId.replaceAll("-", "");
   const sql = db();
   const [challenge] = await sql<Challenge[]>`
@@ -64,6 +103,15 @@ export async function acceptTronCallback(actionId: string, code: number, signatu
     where nonce = ${nonce} and chain_id = ${nileId} and mobile_action and expires_at > now()
   `;
   if (!challenge || challenge.mobile_result === 1) return;
+  if (challenge.message === discovery && code === 0) {
+    let wallet: string;
+    try { wallet = tronAddress(address ?? ""); }
+    catch { throw new AppError(400, "invalid_wallet", "TronLink did not return a valid address."); }
+    await sql`insert into invoxa.auth_nonces (id_hash, nonce, wallet, message, expires_at, chain_id)
+      values (${discoveryKey(nonce)}, ${randomUUID().replaceAll("-", "")}, ${wallet}, ${discovered},
+        ${challenge.expires_at}, ${nileId}) on conflict (id_hash) do nothing`;
+    return;
+  }
   if (code === 0 && (!signature || !validProof(challenge, signature))) {
     throw new AppError(401, "invalid_signature", "The wallet signature could not be verified.");
   }
@@ -80,7 +128,7 @@ export async function verifyTronChallenge(signature?: string) {
     select wallet, nonce, message, expires_at, mobile_action, mobile_result from invoxa.auth_nonces
     where id_hash = ${tokenHash} and chain_id = ${nileId} and expires_at > now()
   `;
-  if (!challenge) throw expired();
+  if (!challenge || challenge.message === discovery || challenge.message === discovered) throw expired();
   if (challenge.mobile_action && !signature) {
     if (challenge.mobile_result === 2) throw new AppError(409, "wallet_rejected", "TronLink declined the request. Select Nile and try again.");
     if (challenge.mobile_result !== 1) return null;

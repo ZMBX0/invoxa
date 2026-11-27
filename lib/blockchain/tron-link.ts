@@ -1,6 +1,7 @@
 import { nileChainId } from "./networks";
 
 type Action = { action: "open" }
+  | { action: "login"; actionId: string; callbackUrl: string }
   | { action: "sign"; signType: "signStr"; loginAddress: string; message: string; actionId: string; callbackUrl: string }
   | { action: "sign"; signType: "signTransaction"; loginAddress: string; method: string; data: string; actionId: string; callbackUrl: string };
 
