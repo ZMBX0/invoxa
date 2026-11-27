@@ -13,7 +13,7 @@
 2. Create a dedicated PostgreSQL login and grant it only `invoxa_reconciler`. Put its session-mode PostgreSQL connection string in Vercel Production as `PAYMENT_DATABASE_URL` using TLS and the existing `DATABASE_CA_CERT`. Keep `DATABASE_URL` bound to the existing web account. Never place either DSN in a public variable.
 3. Set a random Sensitive `CRON_SECRET` in Vercel Production. Vercel Hobby runs the configured daily GET to `/api/internal/reconcile` in the 03:00 UTC hour and sends the bearer token automatically. The checkout also checks pending payments while open. Existing attempts continue to reconcile if new checkout is disabled. The authenticated endpoint reports whether credentials have the required permissions and whether reconciliation reached its configured RPC.
 4. Keep `BASE_NETWORK=sepolia` for the Base workspace and configure the existing `REOWN_PROJECT_ID` for WalletConnect. An optional `BASE_SEPOLIA_RPC_URL` must support the finalized block tag. Optional `TRON_NILE_API_KEY` stays on the server.
-5. In a staging environment, test a new invoice using a funded payer and a separate recipient. Check both the explorer and the updated invoice. Enable `ENABLE_BASE_SEPOLIA_PAYMENTS=true` or `ENABLE_TRON_NILE_PAYMENTS=true` in Vercel Production only after that network passes a real end-to-end payment. Redeploy after changes. Mainnet cannot be enabled by these switches.
+5. Enable `ENABLE_BASE_SEPOLIA_PAYMENTS=true` or `ENABLE_TRON_NILE_PAYMENTS=true` in Vercel Production to expose public checkout on the corresponding testnet. Redeploy after changes. Mainnet cannot be enabled by these switches.
 
 ## Restricted production login
 
@@ -29,12 +29,6 @@ grant invoxa_reconciler to invoxa_reconciler_login;
 ```
 
 Use the project's Supavisor session pooler URL with username `invoxa_reconciler_login.<project-ref>`, the URL-encoded password, the session-mode port `5432` and database `postgres`. Save it directly as a Sensitive Production environment variable named `PAYMENT_DATABASE_URL` in Vercel. After redeploying, call `GET /api/internal/reconcile` with its configured bearer token and check for HTTP 200 and `healthy: true`. An unauthenticated request must return HTTP 401.
-
-## Private production verification
-
-Keep both public checkout flags disabled until an invoice is paid and confirmed on its corresponding testnet. Set the Sensitive variable `TESTNET_CHECKOUT_INVITE` to a random 32-byte base64url value and set `TESTNET_CHECKOUT_UNTIL` to a short UTC expiration. Redeploy and privately share `/testnet-checkout#invite=<value>` with the tester.
-
-Open the invitation in the browser used for testing and enable access. In a separate wallet browser or PWA, open the invitation there too. Create and publish a small test invoice from the receiving wallet, then open its invoice link with a different, funded payer. Confirm the test network, token, amount and recipient. After broadcast, check the explorer, invoice **Paid** state and payment history. Remove the invitation variables after verification.
 
 ## Isolated test checkout
 

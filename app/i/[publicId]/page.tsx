@@ -10,7 +10,6 @@ import { publicIdSchema } from "@/lib/validation/schemas";
 import { Brand, NetworkLabel } from "@/components/ui/brand";
 import { StatusBadge } from "@/components/ui/primitives";
 import { getPublicReceipt } from "@/lib/payments/repository";
-import { hasTestnetPreview } from "@/lib/payments/preview";
 import { checkoutEnabled } from "@/lib/payments/direct";
 import { reownProjectId } from "@/lib/walletconnect/config";
 import { TestnetCheckout } from "@/components/payments/testnet-checkout";
@@ -31,7 +30,7 @@ export default async function PublicInvoicePage({ params }: { params: Promise<{ 
   const invoice = await getPublicInvoice(publicId.data);
   if (!invoice) notFound();
   const tryCheckout = invoice.chain_id === 84532 || invoice.chain_id === nileId ? invoice.chain_id : null;
-  const checkoutAccess = tryCheckout !== null && checkoutEnabled(tryCheckout, await hasTestnetPreview());
+  const checkoutAccess = tryCheckout !== null && checkoutEnabled(tryCheckout);
   const payable = checkoutAccess && invoice.status === "pending";
   const receipt = invoice.status === "paid" ? await getPublicReceipt(publicId.data) : null;
 
@@ -40,7 +39,7 @@ export default async function PublicInvoicePage({ params }: { params: Promise<{ 
     <main id="main-content" className="public-main">
       <article className="panel public-card">
         <div className="public-card-header"><span className="metric-icon blue"><FileText size={20} /></span>
-          <div><span>Invoice</span><h1>{invoice.invoice_number}</h1></div>
+          <div><span>{tryCheckout !== null ? "Testnet invoice" : "Invoice"}</span><h1>{invoice.invoice_number}</h1></div>
           <StatusBadge status={invoice.status} />
         </div>
         <div className="public-amount">

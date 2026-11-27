@@ -185,7 +185,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const terminal = state && ["verified", "needs_review", "failed"].includes(state.status);
   return <div className="checkout-actions">
     {state?.status !== "verified" && payable && !attempt && <>
-      <p>Pay with testnet {networks[chainId].currency}. Use a different wallet than the recipient. Check the network fee before approving.</p>
+      <p>Testnet payment in {networks[chainId].currency}. Use a different wallet than the recipient. Check the network fee before approving.</p>
       {chainId === nileId ? <>
         <button className="button button-primary" type="button" disabled={busy} onClick={() => void run(() => nile("tronlink"))}>Pay with TronLink</button>
         {projectId && <button className="button button-secondary" type="button" disabled={busy}
