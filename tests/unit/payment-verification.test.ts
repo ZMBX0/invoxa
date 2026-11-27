@@ -97,6 +97,22 @@ describe("direct testnet payment proofs", () => {
     expect(await findRecentBasePayment({ ...base, reference: "e".repeat(64) })).toEqual({ status: "pending", observed: "not_seen" });
   });
 
+  it("recovers an older indexed Base hash only with independently verified invoice calldata", async () => {
+    const { receipt } = fixture();
+    const started = new Date("2026-11-27T19:58:00Z");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [{
+      from: { hash: payer }, to: { hash: recipient }, token: { address_hash: base.token },
+      total: { value: base.amountAtomic }, timestamp: "2026-11-27T19:58:52Z", transaction_hash: hash,
+    }] })));
+    try {
+      rpc.getBlock.mockResolvedValueOnce({ number: receipt.blockNumber - 1n });
+      expect(await findRecentBasePayment(base, started)).toEqual({ status: "pending", observed: "included", hash });
+      expect(await findRecentBasePayment(base, started)).toMatchObject({ status: "verified", hash });
+      expect(await findRecentBasePayment({ ...base, reference: "e".repeat(64) }, started))
+        .toEqual({ status: "pending", observed: "not_seen" });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("requires one exact event from the configured token", async () => {
     const { receipt, log } = fixture();
     rpc.getTransactionReceipt.mockResolvedValueOnce({ ...receipt, logs: [log, log] });

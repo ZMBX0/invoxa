@@ -92,13 +92,41 @@ async function verifyBase(hash: Hex, terms: PaymentTerms): Promise<PaymentVerifi
   return { status: "verified", hash, logIndex: log.logIndex, block: block.number.toString(), confirmedAt: new Date(Number(block.timestamp) * 1000) };
 }
 
-// Some mobile wallets finish sending after the browser is suspended. Search a short recent
-// window by exact token and both parties, then run the same invoice-reference and finality checks.
-export async function findRecentBasePayment(terms: PaymentTerms): Promise<PaymentVerification> {
+async function indexedBaseHashes(terms: PaymentTerms, started: Date) {
+  const query = new URLSearchParams({ type: "ERC-20", filter: "from", token: terms.token });
+  try {
+    const res = await fetch("https://base-sepolia.blockscout.com/api/v2/addresses/" + encodeURIComponent(terms.payer)
+      + "/token-transfers?" + query, { cache: "no-store", signal: AbortSignal.timeout(4500) });
+    if (!res.ok) return [];
+    const rows = await res.json() as { items?: { from?: { hash?: string }; to?: { hash?: string };
+      token?: { address_hash?: string }; total?: { value?: string }; timestamp?: string; transaction_hash?: string }[] };
+    if (!Array.isArray(rows.items)) return [];
+    const hashes = rows.items.filter(item =>
+      item.from?.hash?.toLowerCase() === terms.payer && item.to?.hash?.toLowerCase() === terms.recipient
+      && item.token?.address_hash?.toLowerCase() === terms.token && item.total?.value === terms.amountAtomic
+      && Date.parse(item.timestamp ?? "") >= started.getTime() - 5000)
+      .map(item => item.transaction_hash?.toLowerCase()).filter((hash): hash is Hex => !!hash && /^0x[0-9a-f]{64}$/.test(hash));
+    return [...new Set(hashes)].slice(0, 5);
+  } catch { return []; }
+}
+
+// The index is used only to locate hashes. The Base RPC still verifies the exact payment and finality.
+export async function findRecentBasePayment(terms: PaymentTerms, started?: Date): Promise<PaymentVerification> {
   const chain = baseClient();
   if (terms.chainId !== 84532 || terms.token !== networks[84532].token || await chain.getChainId() !== 84532) {
     throw new AppError(503, "rpc_network_mismatch", "Base Sepolia verification is unavailable.");
   }
+  const indexed = started ? await indexedBaseHashes(terms, started) : [];
+  const hashes = indexed.length ? indexed : await recentRpcHashes(chain, terms);
+  const results = await Promise.all(hashes.map((hash) => verifyBase(hash, terms)));
+  const verified = results.filter((result) => result.status === "verified");
+  if (verified.length > 1) return mismatch("Multiple matching transfers were found. Ask the recipient to review this payment.", true);
+  const included = results.filter(result => result.status === "pending" && result.hash);
+  if (included.length > 1 || (included.length && verified.length)) return { ...pending, observed: "included" };
+  return verified[0] ?? included[0] ?? { ...pending, observed: "not_seen" };
+}
+
+async function recentRpcHashes(chain: ReturnType<typeof baseClient>, terms: PaymentTerms) {
   const tip = await chain.getBlockNumber();
   const first = tip >= 1_000n ? tip - 999n : 0n;
   // The public Base RPC limits eth_getLogs to 200 blocks per call.
@@ -112,14 +140,8 @@ export async function findRecentBasePayment(terms: PaymentTerms): Promise<Paymen
     }));
   }
   const logs = (await Promise.all(queries)).flat();
-  const hashes = [...new Set(logs.filter((entry) => entry.args.value === BigInt(terms.amountAtomic))
+  return [...new Set(logs.filter((entry) => entry.args.value === BigInt(terms.amountAtomic))
     .map((entry) => entry.transactionHash))].reverse().slice(0, 5);
-  const results = await Promise.all(hashes.map((hash) => verifyBase(hash, terms)));
-  const verified = results.filter((result) => result.status === "verified");
-  if (verified.length > 1) return mismatch("Multiple matching transfers were found. Ask the recipient to review this payment.", true);
-  const included = results.filter(result => result.status === "pending" && result.hash);
-  if (included.length > 1 || (included.length && verified.length)) return { ...pending, observed: "included" };
-  return verified[0] ?? included[0] ?? { ...pending, observed: "not_seen" };
 }
 
 export async function nilePost<T>(path: string, body: object) {

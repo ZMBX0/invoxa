@@ -12,7 +12,7 @@ type Attempt = {
   token: string; recipient: string; payer: string; amount_atomic: string; reference: string;
   provider_payment_id: string | null; candidate_hash: string | null;
   unsigned_transaction: Awaited<ReturnType<typeof buildNileTransaction>> | null;
-  due_date: string | null; published_at: Date; review_reason: string | null;
+  due_date: string | null; published_at: Date; created_at: Date; review_reason: string | null;
 };
 
 export function checkoutEnabled(chainId: ChainId) {
@@ -77,7 +77,7 @@ export async function startAttempt(publicId: string, payer: string) {
 
 const attemptColumns = () => paymentDb()`
   a.id, a.invoice_id, a.chain_id, a.status, a.reference, a.payer, a.provider_payment_id, a.candidate_hash,
-  a.unsigned_transaction, a.review_reason, i.token, i.recipient, i.amount_atomic::text,
+  a.unsigned_transaction, a.review_reason, a.created_at, i.token, i.recipient, i.amount_atomic::text,
   i.status as invoice_status, i.due_date::text, i.published_at
 `;
 
@@ -215,7 +215,7 @@ async function storeVerification(attempt: Attempt, verdict: Exclude<PaymentVerif
 
 export async function reconcileAttempt(attempt: Attempt, discoverBase = false): Promise<ReturnType<typeof response>> {
   if (discoverBase && attempt.chain_id === 84532 && attempt.status === "created" && !attempt.candidate_hash) {
-    const proof = await findRecentBasePayment(terms(attempt));
+    const proof = await findRecentBasePayment(terms(attempt), attempt.created_at);
     if (proof.status === "verified") return submitBase(attempt, proof.hash);
     if (proof.status === "pending" && proof.hash) return submitBase(attempt, proof.hash);
     if (proof.status !== "pending") return response(await storeVerification(attempt, proof));
