@@ -14,10 +14,10 @@ type Attempt = {
   due_date: string | null; published_at: Date; review_reason: string | null;
 };
 
-export function checkoutEnabled(chainId: ChainId) {
+export function checkoutEnabled(chainId: ChainId, previewAccess = false) {
   return Boolean(process.env.PAYMENT_DATABASE_URL && process.env.CRON_SECRET)
-    && (chainId === 84532 && process.env.ENABLE_BASE_SEPOLIA_PAYMENTS === "true"
-      || chainId === nileId && process.env.ENABLE_TRON_NILE_PAYMENTS === "true");
+    && (chainId === 84532 && (previewAccess || process.env.ENABLE_BASE_SEPOLIA_PAYMENTS === "true")
+      || chainId === nileId && (previewAccess || process.env.ENABLE_TRON_NILE_PAYMENTS === "true"));
 }
 
 const unavailable = () => new AppError(409, "checkout_unavailable", "Online checkout is unavailable for this invoice.");
@@ -27,14 +27,14 @@ const terms = (row: Attempt): PaymentTerms => ({
   payer: row.payer, amountAtomic: row.amount_atomic,
 });
 
-export async function startAttempt(publicId: string, payer: string) {
+export async function startAttempt(publicId: string, payer: string, previewAccess: boolean) {
   const sql = paymentDb();
   const [invoice] = await sql<Attempt[]>`
     select id, chain_id, recipient, token, amount_atomic::text from invoxa.invoices
     where public_id = ${publicId} and status = 'pending' and published_at is not null
       and (due_date is null or due_date >= (now() at time zone 'UTC')::date)
   `;
-  if (!invoice || !checkoutEnabled(invoice.chain_id)) throw unavailable();
+  if (!invoice || !checkoutEnabled(invoice.chain_id, previewAccess)) throw unavailable();
   if (invoice.recipient === payer) throw new AppError(400, "self_payment", "Use a different wallet to pay this invoice.");
   const intent = terms({ ...invoice, payer, reference: randomBytes(32).toString("hex") });
   const unsigned = invoice.chain_id === nileId ? await buildNileTransaction(intent) : null;

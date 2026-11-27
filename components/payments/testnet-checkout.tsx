@@ -7,7 +7,7 @@ import type { Types } from "tronweb";
 import { networks, nileId, transactionUrl } from "@/lib/blockchain/networks";
 import { tronLinkUrl } from "@/lib/blockchain/tron-link";
 import { mutate } from "@/lib/client-api";
-import { WalletConnectPanel } from "@/components/wallet/walletconnect-panel";
+import { WalletConnectPanel, WalletReturnLink } from "@/components/wallet/walletconnect-panel";
 import { walletPairing } from "@/components/wallet/walletconnect-pairing";
 
 type Attempt = { reference: string; hash?: string; baseSubmitted?: boolean };
@@ -28,7 +28,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const [error, setError] = useState("");
   const [manualHash, setManualHash] = useState("");
   const [pairing, setPairing] = useState(false);
-  const pairSettings = projectId ? { origin, chainId, projectId } : undefined;
+  const pairSettings = projectId ? { origin, chainId, projectId, purpose: "checkout" as const } : undefined;
   const sending = useRef(false);
   const check = useRef(false);
 
@@ -110,7 +110,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
     if (mobile) {
       if (!projectId) return;
       const { getMobileWallet } = await import("@/components/wallet/walletconnect-runtime");
-      const wallet = await getMobileWallet({ chainId: 84532, origin, projectId });
+      const wallet = await getMobileWallet({ chainId: 84532, origin, projectId, purpose: "checkout" });
       const account = wallet.account();
       if (!account) {
         setPairing(true);
@@ -150,13 +150,13 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
       await pair.ready();
       if (!pair.current()) {
         setPairing(true);
-        await pair.open();
+        await pair.open("tokenpocket");
         return;
       }
       setPairing(false);
     }
     const { connectTron } = await import("@/components/wallet/tron-runtime");
-    const connection = await connectTron(wallet, origin, projectId);
+    const connection = await connectTron(wallet, origin, projectId, "checkout");
     const prepared = await begin(connection.address);
     if (!prepared.transaction || !prepared.hash) throw new Error("Nile could not prepare the payment.");
     remember({ reference: prepared.reference, hash: prepared.hash });
@@ -185,7 +185,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const terminal = state && ["verified", "needs_review", "failed"].includes(state.status);
   return <div className="checkout-actions">
     {state?.status !== "verified" && payable && !attempt && <>
-      <p>Pay with testnet {networks[chainId].currency}. Your wallet will show the network fee before you approve.</p>
+      <p>Pay with testnet {networks[chainId].currency}. Use a different wallet than the recipient. Check the network fee before approving.</p>
       {chainId === nileId ? <>
         <button className="button button-primary" type="button" disabled={busy} onClick={() => void run(() => nile("tronlink"))}>Pay with TronLink</button>
         {projectId && <button className="button button-secondary" type="button" disabled={busy}
@@ -205,6 +205,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
       }}>Close WalletConnect</button>
     </div>}
     {busy && <p role="status">Continue in your wallet.</p>}
+    {busy && pairSettings && <WalletReturnLink settings={pairSettings} />}
     {attempt && !terminal && <p role="status">{attempt.hash
       ? "Waiting for on-chain finality. You can return here after approving in your wallet."
       : "If you approved the payment, enter its transaction ID to resume verification."}</p>}

@@ -12,7 +12,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { networks, type EvmChainId } from "@/lib/blockchain/networks";
 import { mutate } from "@/lib/client-api";
-import { WalletConnectPanel } from "./walletconnect-panel";
+import { WalletConnectPanel, WalletReturnLink } from "./walletconnect-panel";
 import { useMobileSignIn } from "./use-mobile-sign-in";
 
 type WalletSettings = { chainId: EvmChainId; origin: string; projectId?: string };
@@ -88,6 +88,7 @@ function ConnectDialog({ chainId, origin, projectId }: WalletSettings) {
         {canChooseWallet && <div className="wallet-options">
           {projectId && <button type="button" className="button button-secondary wallet-option"
             onClick={() => { setError(""); void mobile.start(); }} disabled={Boolean(active)}>
+            <Image className="wallet-logo" src="/wallets/walletconnect.svg" alt="" width={32} height={32} unoptimized />
             Mobile wallet <ArrowRight size={15} className="wallet-arrow" />
           </button>}
           {branded.map(({ connector, logo }) =>
@@ -113,6 +114,7 @@ function ConnectDialog({ chainId, origin, projectId }: WalletSettings) {
         {phase === "signing" && <p className="dialog-status" role="status">
           Open your wallet and approve the sign-in message. After approving, return here using your browser or app switcher.
         </p>}
+        {phase === "signing" && projectId && <WalletReturnLink settings={{ chainId, origin, projectId }} />}
         {phase === "verifying" && <p className="dialog-status" role="status">Verifying your signature…</p>}
         {mobile.state.error && <p className="field-error" role="alert">{mobile.state.error}</p>}
         {canRetryMobile && <div className="wallet-options">

@@ -3,9 +3,9 @@
 import { isAddress, stringToHex, type Hex } from "viem";
 import type { MobileWalletRuntime } from "@/lib/auth/mobile-wallet";
 import type { EvmChainId } from "@/lib/blockchain/networks";
-import { walletPairing } from "./walletconnect-pairing";
+import { walletPairing, type PairingPurpose } from "./walletconnect-pairing";
 
-type Settings = { chainId: EvmChainId; origin: string; projectId: string };
+type Settings = { purpose?: PairingPurpose; chainId: EvmChainId; origin: string; projectId: string };
 
 export async function getMobileWallet(settings: Settings): Promise<MobileWalletRuntime> {
   const pair = walletPairing(settings);

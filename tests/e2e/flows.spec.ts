@@ -70,6 +70,23 @@ test("TronLink callback resumes only the browser that initiated the sign-in", as
   }
 });
 
+test("testnet checkout requires a valid private invite and same-origin exchange", async ({ page }) => {
+  const bad = await page.request.post("/api/checkout/access", { headers, data: { invite: "b".repeat(43) } });
+  expect(bad.status()).toBe(403);
+  expect(bad.headers()["set-cookie"]).toBeUndefined();
+  const crossOrigin = await page.request.post("/api/checkout/access", {
+    headers: { Origin: "https://example.invalid" }, data: { invite: "a".repeat(43) },
+  });
+  expect(crossOrigin.status()).toBe(403);
+  await page.goto("/testnet-checkout#invite=" + "a".repeat(43));
+  await page.getByRole("button", { name: "Enable testnet checkout in this browser" }).click();
+  await expect(page.getByRole("status")).toContainText("Testnet checkout is available");
+  await expect(page).toHaveURL(origin + "/testnet-checkout");
+  const cookie = (await page.context().cookies()).find((item) => item.name === "invoxa_testnet");
+  expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Strict" });
+  expect(cookie?.value).not.toBe("a".repeat(43));
+});
+
 async function injectWallet(page: Page) {
   const account = wallet();
   await page.exposeFunction("signInvoxaTestMessage", (hex: Hex) => account.signMessage({ message: { raw: hex } }));

@@ -1,10 +1,13 @@
 "use client";
 
-import { SignClient } from "@walletconnect/sign-client";
+import { SignClient, WALLETCONNECT_DEEPLINK_CHOICE } from "@walletconnect/sign-client";
 import type { EvmChainId } from "@/lib/blockchain/networks";
 import { nileChainId, nileId } from "@/lib/blockchain/networks";
 
-export type PairingSettings = { chainId: EvmChainId | typeof nileId; origin: string; projectId: string };
+import { approvedWallet, walletOptions, type WalletChoice } from "./wallet-routes";
+
+export type PairingPurpose = "signin" | "checkout";
+export type PairingSettings = { purpose?: PairingPurpose; chainId: EvmChainId | typeof nileId; origin: string; projectId: string };
 type Client = Awaited<ReturnType<typeof SignClient.init>>;
 type Session = ReturnType<Client["session"]["get"]>;
 type Snapshot = { open: boolean; uri?: string; error?: string; step?: "relay" | "proposal" };
@@ -22,12 +25,17 @@ export function bounded<T>(work: Promise<T>, ms: number, message: string): Promi
   });
 }
 
-function clientFor({ origin, projectId }: PairingSettings) {
-  const key = origin + "|" + projectId;
+function scope(settings: PairingSettings) {
+  return settings.chainId + ":" + (settings.purpose ?? "signin");
+}
+
+function clientFor(settings: PairingSettings) {
+  const { origin, projectId } = settings;
+  const key = origin + "|" + projectId + "|" + scope(settings);
   let pending = clients.get(key);
   if (!pending) {
     pending = bounded(SignClient.init({
-      projectId, relayUrl: "wss://relay.walletconnect.org",
+      projectId, customStoragePrefix: "invoxa:v3:" + scope(settings), relayUrl: "wss://relay.walletconnect.org",
       metadata: { name: "INVOXA", description: "Stablecoin invoicing", url: origin,
         icons: [origin + "/icons/pwa-192.png"] },
     }), 18_000, "WalletConnect relay could not be reached. Check your connection and try again.").catch((error: unknown) => {
@@ -43,6 +51,7 @@ export class WalletPairing {
   private state: Snapshot = closed;
   private client?: Client;
   private topic?: string;
+  private selection?: WalletChoice;
   private attempt = 0;
   private readonly listeners = new Set<() => void>();
   private readonly namespace;
@@ -72,6 +81,15 @@ export class WalletPairing {
 
   private notify = () => { this.listeners.forEach((listen) => listen()); };
 
+  private rememberTopic(topic?: string) {
+    this.topic = topic;
+    try {
+      const key = "invoxa.wc.topic.v3:" + scope(this.settings) + ":" + this.settings.projectId;
+      if (topic) sessionStorage.setItem(key, topic);
+      else sessionStorage.removeItem(key);
+    } catch { /* The in-memory session still works. */ }
+  }
+
   private account(session: Session) {
     if (session.expiry * 1000 <= Date.now()) return;
     const access = [session.namespaces[this.chain], session.namespaces[this.namespace]].filter(Boolean);
@@ -89,7 +107,8 @@ export class WalletPairing {
     const client = await clientFor(this.settings);
     if (this.client) return;
     this.client = client;
-    this.topic = client.session.getAll().slice().reverse().find((session) => this.account(session))?.topic;
+    try { this.topic = sessionStorage.getItem("invoxa.wc.topic.v3:" + scope(this.settings) + ":" + this.settings.projectId) ?? undefined; }
+    catch { /* Storage may be disabled in private browsing. */ }
     client.on("session_update", this.notify);
     client.on("session_delete", this.notify);
     client.on("session_expire", this.notify);
@@ -103,14 +122,27 @@ export class WalletPairing {
     return address ? { address, session } : undefined;
   }
 
-  async open() {
+  choose(wallet: WalletChoice) {
+    if (this.state.open && walletOptions(this.settings.chainId).some((option) => option.id === wallet)) this.selection = wallet;
+  }
+
+  returnWallet() {
+    const session = this.current()?.session;
+    return session ? approvedWallet(this.settings.chainId, session.peer.metadata.name) : undefined;
+  }
+
+  async open(wallet?: WalletChoice) {
     if (this.state.open) return;
     const attempt = ++this.attempt;
+    this.selection = undefined;
+    this.rememberTopic();
     this.set({ open: true, step: "relay" });
+    if (wallet) this.choose(wallet);
     try {
       await this.ready();
       if (attempt !== this.attempt) return;
       const client = this.client!;
+      this.rememberTopic();
       const relay = client.core.relayer;
       if (!relay.connected) await bounded(relay.transportOpen(), 8_000, "WalletConnect relay is unavailable. Try again.");
       if (attempt !== this.attempt) return;
@@ -127,7 +159,11 @@ export class WalletPairing {
           return;
         }
         if (!this.account(session)) throw new Error("This wallet did not approve the required testnet and signing methods.");
-        this.topic = session.topic;
+        if (this.selection && approvedWallet(this.settings.chainId, session.peer.metadata.name)?.id !== this.selection) {
+          await client.disconnect({ topic: session.topic, reason: { code: 6000, message: "Wallet selection did not match" } }).catch(() => {});
+          throw new Error("The connected wallet did not match your selection. Choose the same wallet and try again.");
+        }
+        this.rememberTopic(session.topic);
         this.set(closed);
       }).catch((error: unknown) => {
         if (attempt === this.attempt) this.set({ open: true, error: pairingError(error) });
@@ -142,11 +178,14 @@ export class WalletPairing {
     if (this.state.open) this.set(closed);
   }
 
-  request<T>(address: string, method: string, params: unknown): Promise<T> {
+  async request<T>(address: string, method: string, params: unknown): Promise<T> {
     const current = this.current();
     if (!this.client || !current || (this.namespace === "tron" ? current.address !== address : current.address.toLowerCase() !== address.toLowerCase()) || !this.methods.includes(method)) {
       throw new Error("The wallet session changed. Reconnect it on the invoice network.");
     }
+    // The SDK otherwise launches a global, previously stored wallet URI on request.
+    // INVOXA only offers explicit, allowlisted return links in the current flow.
+    await this.client.core.storage.removeItem(WALLETCONNECT_DEEPLINK_CHOICE);
     return bounded(this.client.request<T>({
       chainId: this.chain, topic: current.session.topic, request: { method, params },
     }), 180_000, "The wallet did not respond. Return to INVOXA and try again.");
@@ -156,12 +195,12 @@ export class WalletPairing {
 function pairingError(error: unknown) {
   const text = error instanceof Error ? error.message : String(error);
   if (/reject|declin/i.test(text)) return "The wallet declined the request. Try again when ready.";
-  if (/expired|testnet|WalletConnect relay|could not create a pairing|did not return a pairing code/i.test(text)) return text;
+  if (/expired|testnet|WalletConnect relay|could not create a pairing|did not return a pairing code|wallet did not match/i.test(text)) return text;
   return "WalletConnect could not connect. Check your network or try another supported wallet.";
 }
 
 export function walletPairing(settings: PairingSettings) {
-  const key = settings.origin + "|" + settings.projectId + "|" + settings.chainId;
+  const key = settings.origin + "|" + settings.projectId + "|" + scope(settings);
   let pairing = pairings.get(key);
   if (!pairing) {
     pairing = new WalletPairing(settings);

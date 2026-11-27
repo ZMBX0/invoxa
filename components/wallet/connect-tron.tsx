@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowRight, QrCode, Wallet, X } from "lucide-react";
+import { ArrowRight, Wallet, X } from "lucide-react";
 import { mutate } from "@/lib/client-api";
 import { nileId } from "@/lib/blockchain/networks";
 import { tronLinkUrl } from "@/lib/blockchain/tron-link";
-import { WalletConnectPanel } from "./walletconnect-panel";
+import { WalletConnectPanel, WalletReturnLink } from "./walletconnect-panel";
 import { walletPairing, type PairingSettings } from "./walletconnect-pairing";
 
-const relayKey = "invoxa.nile.walletconnect.v2";
+const relayKey = "invoxa.nile.walletconnect.v3";
 type Choice = "tokenpocket" | "walletconnect";
 const noop = () => () => {};
 const empty = () => undefined;
@@ -36,6 +36,7 @@ export function ConnectTron({ origin, projectId }: { origin: string; projectId?:
   const [choice, setChoice] = useState<Choice>();
   const [error, setError] = useState("");
   const working = useRef(false);
+  const attemptExpiry = useRef(0);
   const home = origin + "/?network=tron-nile";
   const settings = useMemo<PairingSettings | undefined>(() => projectId ? { chainId: nileId, origin, projectId } : undefined, [origin, projectId]);
   const pair = settings ? walletPairing(settings) : undefined;
@@ -55,6 +56,7 @@ export function ConnectTron({ origin, projectId }: { origin: string; projectId?:
     } catch (cause) {
       setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "Wallet sign-in failed. Try again.");
     } finally {
+      attemptExpiry.current = 0;
       relayExpiry(null);
       setChoice(undefined);
       setBusy(false);
@@ -66,10 +68,10 @@ export function ConnectTron({ origin, projectId }: { origin: string; projectId?:
     if (!pair) return;
     let active = true;
     const resume = async () => {
-      const expiry = relayExpiry();
-      if ((!expiry && !choice || expiry > 0 && expiry <= Date.now()) || document.hidden || working.current || pair.snapshot().open) return;
+      const expiry = attemptExpiry.current || relayExpiry();
+      if (expiry <= Date.now() || document.hidden || working.current || pair.snapshot().open) return;
       await pair.ready().catch(() => {});
-      if (active && pair.current() && (choice || relayExpiry() > Date.now())) {
+      if (active && pair.current() && (attemptExpiry.current || relayExpiry()) > Date.now()) {
         setOpen(true);
         await authenticate("walletconnect");
       }
@@ -85,7 +87,7 @@ export function ConnectTron({ origin, projectId }: { origin: string; projectId?:
       window.removeEventListener("pageshow", handle);
       document.removeEventListener("visibilitychange", handle);
     };
-  }, [authenticate, choice, pair]);
+  }, [authenticate, pair]);
 
   function start() {
     if (working.current) return;
@@ -101,12 +103,13 @@ export function ConnectTron({ origin, projectId }: { origin: string; projectId?:
     if (!pair || busy || working.current) return;
     setChoice(next);
     setError("");
-    relayExpiry(Date.now() + 5 * 60_000);
-    if (pair.current()) void authenticate("walletconnect");
-    else void pair.open();
+    attemptExpiry.current = Date.now() + 5 * 60_000;
+    relayExpiry(attemptExpiry.current);
+    void pair.open(next === "tokenpocket" ? "tokenpocket" : undefined);
   }
 
   function reset() {
+    attemptExpiry.current = 0;
     relayExpiry(null);
     pair?.close();
     setOpenInTronLink(false);
@@ -146,12 +149,13 @@ export function ConnectTron({ origin, projectId }: { origin: string; projectId?:
               TokenPocket <ArrowRight size={15} className="wallet-arrow" />
             </button>
             <button className="button button-secondary wallet-option" type="button" disabled={busy} onClick={() => connectRelay("walletconnect")}>
-              <QrCode size={22} /> WalletConnect <ArrowRight size={15} className="wallet-arrow" />
+              <Image className="wallet-logo" src="/wallets/walletconnect.svg" alt="" width={32} height={32} unoptimized /> WalletConnect <ArrowRight size={15} className="wallet-arrow" />
             </button>
           </>}
           {error && <a className="text-link" href={tronLinkUrl(home, origin, { action: "open" })}>Open INVOXA in TronLink</a>}
         </div>}
         {busy && <p className="dialog-status" role="status">Continue in your wallet.</p>}
+        {busy && choice && settings && <WalletReturnLink settings={settings} />}
         {error && <p className="field-error" role="alert">{error}</p>}
       </Dialog.Content>
     </Dialog.Portal>

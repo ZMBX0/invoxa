@@ -10,6 +10,7 @@ import { publicIdSchema } from "@/lib/validation/schemas";
 import { Brand, NetworkLabel } from "@/components/ui/brand";
 import { StatusBadge } from "@/components/ui/primitives";
 import { getPublicReceipt } from "@/lib/payments/repository";
+import { hasTestnetPreview } from "@/lib/payments/preview";
 import { checkoutEnabled } from "@/lib/payments/direct";
 import { reownProjectId } from "@/lib/walletconnect/config";
 import { TestnetCheckout } from "@/components/payments/testnet-checkout";
@@ -30,7 +31,8 @@ export default async function PublicInvoicePage({ params }: { params: Promise<{ 
   const invoice = await getPublicInvoice(publicId.data);
   if (!invoice) notFound();
   const tryCheckout = invoice.chain_id === 84532 || invoice.chain_id === nileId ? invoice.chain_id : null;
-  const payable = tryCheckout !== null && checkoutEnabled(tryCheckout) && invoice.status === "pending";
+  const checkoutAccess = tryCheckout !== null && checkoutEnabled(tryCheckout, await hasTestnetPreview());
+  const payable = checkoutAccess && invoice.status === "pending";
   const receipt = invoice.status === "paid" ? await getPublicReceipt(publicId.data) : null;
 
   return <div className="public-page">
@@ -54,7 +56,7 @@ export default async function PublicInvoicePage({ params }: { params: Promise<{ 
         </dl>
         <div className="public-checkout">
           {!payable && <CheckoutStatus status={invoice.status} />}
-          {tryCheckout !== null && checkoutEnabled(tryCheckout) && invoice.status !== "paid"
+          {tryCheckout !== null && checkoutAccess && invoice.status !== "paid"
             && <TestnetCheckout chainId={tryCheckout} publicId={publicId.data} origin={config.url.origin}
               payable={payable} projectId={reownProjectId(process.env.REOWN_PROJECT_ID)} />}
           {receipt && <a className="text-link receipt-link" href={transactionUrl(invoice.chain_id, receipt.transaction_hash)}

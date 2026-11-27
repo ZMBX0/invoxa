@@ -30,6 +30,12 @@ grant invoxa_reconciler to invoxa_reconciler_login;
 
 Use the project's Supavisor session pooler URL with username `invoxa_reconciler_login.<project-ref>`, the URL-encoded password, the session-mode port `5432` and database `postgres`. Save it directly as a Sensitive Production environment variable named `PAYMENT_DATABASE_URL` in Vercel. After redeploying, call `GET /api/internal/reconcile` with its configured bearer token and check for HTTP 200 and `healthy: true`. An unauthenticated request must return HTTP 401.
 
+## Private production verification
+
+Keep both public checkout flags disabled until an invoice is paid and confirmed on its corresponding testnet. Set the Sensitive variable `TESTNET_CHECKOUT_INVITE` to a random 32-byte base64url value and set `TESTNET_CHECKOUT_UNTIL` to a short UTC expiration. Redeploy and privately share `/testnet-checkout#invite=<value>` with the tester.
+
+Open the invitation in the browser used for testing and enable access. In a separate wallet browser or PWA, open the invitation there too. Create and publish a small test invoice from the receiving wallet, then open its invoice link with a different, funded payer. Confirm the test network, token, amount and recipient. After broadcast, check the explorer, invoice **Paid** state and payment history. Remove the invitation variables after verification.
+
 ## Isolated test checkout
 
 1. Use separate test-only wallets. Fund the payer with [Base Sepolia ETH and USDC](https://docs.base.org/tools/network-faucets) or [Nile TRX and USDT](https://nileex.io/join/getJoinPage).

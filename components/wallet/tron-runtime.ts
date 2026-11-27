@@ -3,7 +3,7 @@
 import type { Types } from "tronweb";
 import { nileChainId, nileId } from "@/lib/blockchain/networks";
 import { tronAddress } from "@/lib/blockchain/tron-address";
-import { bounded, walletPairing } from "./walletconnect-pairing";
+import { bounded, walletPairing, type PairingPurpose } from "./walletconnect-pairing";
 
 export type TronWallet = "tronlink" | "walletconnect";
 
@@ -64,10 +64,10 @@ async function injectedTron(origin: string) {
   };
 }
 
-export async function connectTron(wallet: TronWallet, origin: string, projectId?: string) {
+export async function connectTron(wallet: TronWallet, origin: string, projectId?: string, purpose?: PairingPurpose) {
   if (wallet === "tronlink") return injectedTron(origin);
   if (!projectId) throw new Error("WalletConnect isn't configured for this environment.");
-  const pair = walletPairing({ chainId: nileId, origin, projectId });
+  const pair = walletPairing({ chainId: nileId, origin, projectId, purpose });
   await pair.ready();
   const current = pair.current();
   if (!current) throw new Error("Pair your wallet with WalletConnect on TRON Nile first.");

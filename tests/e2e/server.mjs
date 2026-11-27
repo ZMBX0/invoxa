@@ -70,6 +70,8 @@ export default async function setup() {
         APP_ORIGIN: origin,
         ENABLE_BASE_SEPOLIA_PAYMENTS: "false",
         ENABLE_TRON_NILE_PAYMENTS: "false",
+        TESTNET_CHECKOUT_INVITE: "a".repeat(43),
+        TESTNET_CHECKOUT_UNTIL: new Date(Date.now() + 3_600_000).toISOString(),
         BASE_NETWORK: "sepolia",
         BASE_RPC_URL: "http://" + host + ":" + rpc.address().port,
         DATABASE_URL: "postgresql://postgres@" + host + ":" + databasePort + "/postgres",
