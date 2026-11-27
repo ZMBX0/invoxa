@@ -1,6 +1,6 @@
 "use client";
 
-import { SignClient, WALLETCONNECT_DEEPLINK_CHOICE } from "@walletconnect/sign-client";
+import type { SignClient } from "@walletconnect/sign-client";
 import type { EvmChainId } from "@/lib/blockchain/networks";
 import { nileChainId, nileId } from "@/lib/blockchain/networks";
 
@@ -34,11 +34,12 @@ function clientFor(settings: PairingSettings) {
   const key = origin + "|" + projectId + "|" + scope(settings);
   let pending = clients.get(key);
   if (!pending) {
-    pending = bounded(SignClient.init({
+    const initialize = import("@walletconnect/sign-client").then(({ SignClient }) => SignClient.init({
       projectId, customStoragePrefix: "invoxa:v3:" + scope(settings), relayUrl: "wss://relay.walletconnect.org",
       metadata: { name: "INVOXA", description: "Stablecoin invoicing", url: origin,
         icons: [origin + "/icons/pwa-192.png"] },
-    }), 18_000, "WalletConnect relay could not be reached. Check your connection and try again.").catch((error: unknown) => {
+    }));
+    pending = bounded(initialize, 18_000, "WalletConnect relay could not be reached. Check your connection and try again.").catch((error: unknown) => {
       clients.delete(key);
       throw error;
     });
@@ -190,6 +191,7 @@ export class WalletPairing {
     }
     // The SDK otherwise launches a global, previously stored wallet URI on request.
     // INVOXA only offers explicit, allowlisted return links in the current flow.
+    const { WALLETCONNECT_DEEPLINK_CHOICE } = await import("@walletconnect/sign-client");
     await this.client.core.storage.removeItem(WALLETCONNECT_DEEPLINK_CHOICE);
     return bounded(this.client.request<T>({
       chainId: this.chain, topic: current.session.topic, request: { method, params },

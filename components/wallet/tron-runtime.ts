@@ -24,7 +24,13 @@ async function injectedTokenPocket() {
   tokenPocket ??= import("@tronweb3/tronwallet-adapter-tokenpocket")
     .then(({ TokenPocketAdapter }) => new TokenPocketAdapter({ openAppWithDeeplink: false }));
   const wallet = await tokenPocket;
-  if (!wallet.connected) await wallet.connect();
+  try { if (!wallet.connected) await wallet.connect(); }
+  catch (error) {
+    if (error instanceof Error && error.name === "WalletNotFoundError") {
+      throw new Error("Install or unlock TokenPocket, open the invoice in its mobile browser, or use WalletConnect.");
+    }
+    throw error;
+  }
   if (!wallet.address) throw new Error("Unlock TokenPocket and open the invoice in its browser.");
   const address = tronAddress(wallet.address);
 
@@ -49,7 +55,13 @@ async function injectedTron(origin: string) {
     openAppWithDeeplink: false, dappName: "INVOXA", dappIcon: origin + "/icons/pwa-192.png",
   }));
   const wallet = await tronLink;
-  if (!wallet.connected) await wallet.connect();
+  try { if (!wallet.connected) await wallet.connect(); }
+  catch (error) {
+    if (error instanceof Error && error.name === "WalletNotFoundError") {
+      throw new Error("Install or unlock TronLink, or open this invoice in its mobile browser with Nile selected.");
+    }
+    throw error;
+  }
   if (!wallet.address) throw new Error("Unlock TronLink or install the extension, then try again.");
   const address = tronAddress(wallet.address);
 

@@ -90,8 +90,9 @@ describe("direct testnet payment proofs", () => {
     rpc.getLogs.mockResolvedValue([{ transactionHash: hash, args: { value: BigInt(base.amountAtomic) } }]);
     expect(await findRecentBasePayment(base)).toMatchObject({ status: "verified", hash });
     expect(rpc.getLogs).toHaveBeenCalledWith(expect.objectContaining({
-      args: { from: payer, to: recipient }, fromBlock: 1_001n, toBlock: 2_000n,
+      args: { from: payer, to: recipient }, fromBlock: 1_001n, toBlock: 1_200n,
     }));
+    expect(rpc.getLogs).toHaveBeenCalledWith(expect.objectContaining({ fromBlock: 1_801n, toBlock: 2_000n }));
     expect(await findRecentBasePayment({ ...base, reference: "e".repeat(64) })).toEqual({ status: "pending", observed: "not_seen" });
   });
 

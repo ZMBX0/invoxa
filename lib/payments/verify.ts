@@ -98,11 +98,18 @@ export async function findRecentBasePayment(terms: PaymentTerms): Promise<Paymen
     throw new AppError(503, "rpc_network_mismatch", "Base Sepolia verification is unavailable.");
   }
   const tip = await chain.getBlockNumber();
-  const logs = await chain.getLogs({
-    address: terms.token as Address, event: transfer, strict: true,
-    args: { from: terms.payer as Address, to: terms.recipient as Address },
-    fromBlock: tip >= 1_000n ? tip - 999n : 0n, toBlock: tip,
-  });
+  const first = tip >= 1_000n ? tip - 999n : 0n;
+  // The public Base RPC limits eth_getLogs to 200 blocks per call.
+  const queries = [];
+  for (let fromBlock = first; fromBlock <= tip; fromBlock += 200n) {
+    const toBlock = fromBlock + 199n < tip ? fromBlock + 199n : tip;
+    queries.push(chain.getLogs({
+      address: terms.token as Address, event: transfer, strict: true,
+      args: { from: terms.payer as Address, to: terms.recipient as Address },
+      fromBlock, toBlock,
+    }));
+  }
+  const logs = (await Promise.all(queries)).flat();
   const hashes = [...new Set(logs.filter((entry) => entry.args.value === BigInt(terms.amountAtomic))
     .map((entry) => entry.transactionHash))].reverse().slice(0, 5);
   const results = await Promise.all(hashes.map((hash) => verifyBase(hash, terms)));

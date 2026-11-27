@@ -232,9 +232,6 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
 
   function choose(wallet: Wallet) {
     void run(async () => {
-      if (wallet === "tronlink" && !window.tron?.isTronLink && !window.tronLink) {
-        throw new Error("TronLink is unavailable here. Unlock the extension or open the invoice in TronLink’s mobile browser.");
-      }
       if (wallet !== "walletconnect" || !pairSettings) return approve(wallet);
       const pair = walletPairing(pairSettings);
       await pair.ready();
@@ -292,8 +289,8 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const tokenPocketLabel = <><Image className="wallet-logo" src="/wallets/tokenpocket.png" alt="" width={32} height={32} unoptimized />TokenPocket</>;
   const openApproval = () => {
     const mobile = window.matchMedia("(pointer: coarse) and (max-width: 1024px)").matches;
-    setMobileLinks({ tronLink: mobile && !window.tron?.isTronLink && !window.tronLink,
-      tokenPocket: mobile && !window.tokenpocket });
+    const tronLinkAvailable = window.tron?.isTronLink || window.tronLink || (window.tronWeb && !window.tokenpocket);
+    setMobileLinks({ tronLink: mobile && !tronLinkAvailable, tokenPocket: mobile && !window.tokenpocket });
     setError("");
     setDialog(true);
   };
@@ -323,11 +320,8 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
                 : <button className="button button-secondary wallet-option" type="button" disabled={busy}
                   onClick={() => choose("tronlink")}>{tronLinkLabel}</button>}
               {mobileLinks.tokenPocket ? <a className="button button-secondary wallet-option" href={tokenPocketLink}>{tokenPocketLabel}</a>
-                : <button className="button button-secondary wallet-option" type="button" disabled={busy} onClick={() => {
-                  if (window.tokenpocket) choose("tokenpocket");
-                  else if (pairSettings) choose("walletconnect");
-                  else setError("Open this invoice in TokenPocket and select Nile.");
-                }}>{tokenPocketLabel}</button>}
+                : <button className="button button-secondary wallet-option" type="button" disabled={busy}
+                  onClick={() => choose("tokenpocket")}>{tokenPocketLabel}</button>}
               <p className="dialog-status">Select Nile in your wallet. If your messenger blocks wallet links, open the invoice in Safari or Chrome.</p>
             </> : <button className="button button-secondary wallet-option" type="button" disabled={busy} onClick={() => choose("browser")}>
               Browser wallet
