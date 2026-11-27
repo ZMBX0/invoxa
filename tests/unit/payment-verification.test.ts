@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { encodeAbiParameters, erc20Abi, encodeEventTopics, type Hex } from "viem";
+import { encodeAbiParameters, erc20Abi, encodeEventTopics, encodeFunctionData, parseAbi, type Hex } from "viem";
 import { TronWeb, Types, utils } from "tronweb";
-import { networks, nileId } from "../../lib/blockchain/networks";
+import { networks, nileChainId, nileId } from "../../lib/blockchain/networks";
 
 const rpc = vi.hoisted(() => ({
-  getChainId: vi.fn(), getTransaction: vi.fn(), getTransactionReceipt: vi.fn(), getBlock: vi.fn(),
+  getChainId: vi.fn(), getTransaction: vi.fn(), getTransactionReceipt: vi.fn(), getBlock: vi.fn(), getCode: vi.fn(), getLogs: vi.fn(), getBlockNumber: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -12,7 +12,7 @@ vi.mock("viem", async (load) => ({
   ...(await load<typeof import("viem")>()), createPublicClient: () => rpc,
 }));
 
-import { baseData, tronIntent, verifyDirectPayment } from "../../lib/payments/verify";
+import { baseData, findRecentBasePayment, tronIntent, verifyDirectPayment } from "../../lib/payments/verify";
 
 const hash = ("0x" + "a".repeat(64)) as Hex;
 const block = ("0x" + "b".repeat(64)) as Hex;
@@ -46,14 +46,53 @@ describe("direct testnet payment proofs", () => {
   it("rejects wrong networks, non-final or noncanonical receipts and payments that reverted", async () => {
     const { receipt } = fixture();
     rpc.getBlock.mockResolvedValueOnce({ number: 99n });
-    expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending" });
+    expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending", observed: "included" });
     rpc.getBlock.mockResolvedValueOnce({ number: 100n }).mockResolvedValueOnce({ hash: ("0x" + "9".repeat(64)) });
-    expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending" });
+    expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending", observed: "included" });
     rpc.getTransactionReceipt.mockResolvedValueOnce({ ...receipt, status: "reverted" });
     expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "failed" });
     rpc.getChainId.mockResolvedValueOnce(8453);
     await expect(verifyDirectPayment(hash, base)).rejects.toMatchObject({ code: "rpc_network_mismatch" });
     expect(await verifyDirectPayment(hash, { ...base, chainId: 8453 })).toMatchObject({ status: "needs_review" });
+  });
+
+  it("verifies a single sponsored MetaMask call with the exact reference and payer", async () => {
+    const { transaction, receipt, log } = fixture();
+    const to = "0xdb9b1e94b5b69df7e401ddbede43491141047db3";
+    const abi = parseAbi(["function redeemDelegations(bytes[] permissionContexts, bytes32[] modes, bytes[] executionCallDatas)"]);
+    const mode = ("0x" + "0".repeat(64)) as Hex;
+    const call = (base.token + "0".repeat(64) + baseData(base).slice(2)) as Hex;
+    const calldata = (calls: Hex[], executionMode = mode) => encodeFunctionData({ abi, args: [["0x12"], [executionMode], calls] });
+    const wrapped = { ...transaction, from: recipient, to, input: calldata([call]) };
+    const redeemed = { address: to, topics: [
+      "0x40dadaa36c6c2e3d7317e24757451ffb2d603d875f0ad5e92c5dd156573b1873",
+      "0x" + payer.slice(2).padStart(64, "0"),
+      "0x" + recipient.slice(2).padStart(64, "0"),
+    ] };
+    rpc.getTransaction.mockResolvedValue(wrapped);
+    rpc.getTransactionReceipt.mockResolvedValue({ ...receipt, logs: [log, redeemed] });
+    rpc.getCode.mockResolvedValue("0xef010063c0c19a282a1b52b07dd5a65b58948a07dae32b");
+    expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "verified" });
+    expect(await verifyDirectPayment(hash, { ...base, reference: "e".repeat(64) })).toMatchObject({ status: "needs_review" });
+    rpc.getTransaction.mockResolvedValueOnce({ ...wrapped, input: calldata([call, call]) });
+    expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "needs_review" });
+    rpc.getTransaction.mockResolvedValueOnce({ ...wrapped, input: calldata([call], ("0x01" + "0".repeat(62)) as Hex) });
+    expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "needs_review" });
+    rpc.getCode.mockResolvedValueOnce("0x00");
+    expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "needs_review", associated: true });
+    rpc.getTransactionReceipt.mockResolvedValueOnce({ ...receipt, logs: [log] });
+    expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "needs_review", associated: true });
+  });
+
+  it("discovers a recent Base payment only when exact proof exists", async () => {
+    fixture();
+    rpc.getBlockNumber.mockResolvedValue(2_000n);
+    rpc.getLogs.mockResolvedValue([{ transactionHash: hash, args: { value: BigInt(base.amountAtomic) } }]);
+    expect(await findRecentBasePayment(base)).toMatchObject({ status: "verified", hash });
+    expect(rpc.getLogs).toHaveBeenCalledWith(expect.objectContaining({
+      args: { from: payer, to: recipient }, fromBlock: 1_001n, toBlock: 2_000n,
+    }));
+    expect(await findRecentBasePayment({ ...base, reference: "e".repeat(64) })).toEqual({ status: "pending", observed: "not_seen" });
   });
 
   it("requires one exact event from the configured token", async () => {
@@ -62,6 +101,40 @@ describe("direct testnet payment proofs", () => {
     expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "needs_review", associated: true });
     rpc.getTransactionReceipt.mockResolvedValueOnce({ ...receipt, logs: [{ ...log, address: recipient }] });
     expect(await verifyDirectPayment(hash, base)).toMatchObject({ status: "needs_review", associated: true });
+  });
+
+  it("distinguishes unbroadcast Nile transactions from inclusion and safe expiry", async () => {
+    const id = "a".repeat(64);
+    const expiration = Date.now() - 1000;
+    const terms = { ...base, chainId: nileId, token: networks[nileId].token } as const;
+    let full = {};
+    let seenAfterHead = {};
+    let solidTime = expiration - 1;
+    let readHead = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path === "/jsonrpc") return Response.json({ result: nileChainId });
+      if (path === "/wallet/gettransactionbyid") return Response.json(full);
+      if (path === "/walletsolidity/getnowblock") {
+        readHead = true;
+        return Response.json({ block_header: { raw_data: { timestamp: solidTime } } });
+      }
+      if (path === "/walletsolidity/gettransactionbyid" && readHead) return Response.json(seenAfterHead);
+      return Response.json({});
+    }));
+    try {
+      expect(await verifyDirectPayment(id, terms, expiration)).toEqual({ status: "pending", observed: "not_seen" });
+      full = { txID: id };
+      expect(await verifyDirectPayment(id, terms, expiration)).toEqual({ status: "pending", observed: "included" });
+      full = {};
+      solidTime = expiration + 1000;
+      readHead = false;
+      seenAfterHead = { txID: id };
+      expect(await verifyDirectPayment(id, terms, expiration)).toEqual({ status: "pending", observed: "included" });
+      readHead = false;
+      seenAfterHead = {};
+      expect(await verifyDirectPayment(id, terms, expiration)).toMatchObject({ status: "failed", associated: false });
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("validates Nile signed protobuf bytes, payer, recipient, amount and attempt memo", () => {

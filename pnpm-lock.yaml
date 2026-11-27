@@ -19,6 +19,9 @@ importers:
       '@tanstack/react-query':
         specifier: ^5.90.0
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
+      '@tronweb3/tronwallet-adapter-tokenpocket':
+        specifier: 1.2.0
+        version: 1.2.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       '@tronweb3/tronwallet-adapter-tronlink':
         specifier: 1.3.0
         version: 1.3.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
@@ -1045,6 +1048,10 @@ packages:
 
   '@tronweb3/tronwallet-abstract-adapter@1.3.0':
     resolution: {integrity: sha512-N34McOh6N2EvobKQoLQnidxJ5+l0+6+xQgfMdBoNfbAeH1saZhEdvxnrSMyzS727uFEI+4w6KtWF9MKJZhIF4w==}
+    engines: {node: '>=16', pnpm: '>=7'}
+
+  '@tronweb3/tronwallet-adapter-tokenpocket@1.2.0':
+    resolution: {integrity: sha512-v4RDF+Kocfv6VaQyIT8FMBgRwOSpPGlL24Zbf0wjfPtLjUXegVnUiGYdso+NbZDInMWX+gA2HtDuniQCqWM9fw==}
     engines: {node: '>=16', pnpm: '>=7'}
 
   '@tronweb3/tronwallet-adapter-tronlink@1.3.0':
@@ -4288,6 +4295,16 @@ snapshots:
     dependencies:
       eventemitter3: 4.0.7
       tronweb: 6.2.2(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - bufferutil
+      - debug
+      - supports-color
+      - utf-8-validate
+
+  '@tronweb3/tronwallet-adapter-tokenpocket@1.2.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)':
+    dependencies:
+      '@tronweb3/tronwallet-abstract-adapter': 1.3.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
+      '@tronweb3/tronwallet-adapter-tronlink': 1.3.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
     transitivePeerDependencies:
       - bufferutil
       - debug

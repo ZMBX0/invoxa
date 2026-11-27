@@ -5,7 +5,7 @@ import { nileChainId, nileId } from "@/lib/blockchain/networks";
 import { tronAddress } from "@/lib/blockchain/tron-address";
 import { bounded, walletPairing, type PairingPurpose } from "./walletconnect-pairing";
 
-export type TronWallet = "tronlink" | "walletconnect";
+export type TronWallet = "tronlink" | "tokenpocket" | "walletconnect";
 
 const officialNileHosts = new Set(["https://nile.trongrid.io", "https://api.nileex.io"]);
 
@@ -18,6 +18,31 @@ function isOfficialNileHost(value?: string) {
 }
 
 let tronLink: Promise<import("@tronweb3/tronwallet-adapter-tronlink").TronLinkAdapter> | undefined;
+let tokenPocket: Promise<import("@tronweb3/tronwallet-adapter-tokenpocket").TokenPocketAdapter> | undefined;
+
+async function injectedTokenPocket() {
+  tokenPocket ??= import("@tronweb3/tronwallet-adapter-tokenpocket")
+    .then(({ TokenPocketAdapter }) => new TokenPocketAdapter({ openAppWithDeeplink: false }));
+  const wallet = await tokenPocket;
+  if (!wallet.connected) await wallet.connect();
+  if (!wallet.address) throw new Error("Unlock TokenPocket and open the invoice in its browser.");
+  const address = tronAddress(wallet.address);
+
+  async function ensure() {
+    if (!wallet.connected || wallet.address !== address) throw new Error("The TokenPocket account changed. Connect again.");
+    const injected = window.tokenpocket;
+    const tronWeb = injected?.tronWeb || injected?.tron?.tronWeb || undefined;
+    if (tronWeb?.defaultAddress?.base58 === address && isOfficialNileHost(tronWeb.fullNode?.host)) return;
+    const network = await bounded(wallet.network(), 4000, "TokenPocket could not read its selected network.");
+    if (network.chainId !== nileChainId) throw new Error("Select TRON Nile in TokenPocket and try again.");
+  }
+  await ensure();
+  return {
+    address,
+    async signMessage(message: string) { await ensure(); return wallet.signMessage(message); },
+    async signTransaction(transaction: Types.Transaction) { await ensure(); return wallet.signTransaction(transaction); },
+  };
+}
 
 async function injectedTron(origin: string) {
   tronLink ??= import("@tronweb3/tronwallet-adapter-tronlink").then(({ TronLinkAdapter }) => new TronLinkAdapter({
@@ -66,6 +91,7 @@ async function injectedTron(origin: string) {
 
 export async function connectTron(wallet: TronWallet, origin: string, projectId?: string, purpose?: PairingPurpose) {
   if (wallet === "tronlink") return injectedTron(origin);
+  if (wallet === "tokenpocket") return injectedTokenPocket();
   if (!projectId) throw new Error("WalletConnect isn't configured for this environment.");
   const pair = walletPairing({ chainId: nileId, origin, projectId, purpose });
   await pair.ready();
@@ -86,7 +112,7 @@ export async function connectTron(wallet: TronWallet, origin: string, projectId?
       const result = await pair.request<Types.SignedTransaction | { transaction: Types.SignedTransaction }>(
         address, "tron_signTransaction", params,
       );
-      return "transaction" in result ? result.transaction : result;
+      return result && typeof result === "object" && "transaction" in result ? result.transaction : result;
     },
   };
 }

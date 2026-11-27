@@ -63,7 +63,8 @@ export class WalletPairing {
     const tron = settings.chainId === nileId;
     this.namespace = tron ? "tron" : "eip155";
     this.chain = this.namespace + ":" + (tron ? nileChainId : settings.chainId);
-    this.methods = tron ? ["tron_signMessage", "tron_signTransaction"] : ["personal_sign", "eth_sendTransaction"];
+    this.methods = settings.purpose === "checkout" ? [tron ? "tron_signTransaction" : "eth_sendTransaction"]
+      : tron ? ["tron_signMessage", "tron_signTransaction"] : ["personal_sign", "eth_sendTransaction"];
     this.events = ["accountsChanged", "chainChanged"];
   }
 
@@ -85,8 +86,9 @@ export class WalletPairing {
     this.topic = topic;
     try {
       const key = "invoxa.wc.topic.v3:" + scope(this.settings) + ":" + this.settings.projectId;
-      if (topic) sessionStorage.setItem(key, topic);
-      else sessionStorage.removeItem(key);
+      const storage = this.settings.purpose === "checkout" ? localStorage : sessionStorage;
+      if (topic) storage.setItem(key, topic);
+      else storage.removeItem(key);
     } catch { /* The in-memory session still works. */ }
   }
 
@@ -107,7 +109,10 @@ export class WalletPairing {
     const client = await clientFor(this.settings);
     if (this.client) return;
     this.client = client;
-    try { this.topic = sessionStorage.getItem("invoxa.wc.topic.v3:" + scope(this.settings) + ":" + this.settings.projectId) ?? undefined; }
+    try {
+      const storage = this.settings.purpose === "checkout" ? localStorage : sessionStorage;
+      this.topic = storage.getItem("invoxa.wc.topic.v3:" + scope(this.settings) + ":" + this.settings.projectId) ?? undefined;
+    }
     catch { /* Storage may be disabled in private browsing. */ }
     client.on("session_update", this.notify);
     client.on("session_delete", this.notify);
