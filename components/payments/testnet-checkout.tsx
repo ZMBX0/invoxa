@@ -29,8 +29,6 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const [manualHash, setManualHash] = useState("");
   const [pairing, setPairing] = useState(false);
   const pairSettings = projectId ? { origin, chainId, projectId } : undefined;
-  const [payer, setPayer] = useState("");
-  const [tronUrl, setTronUrl] = useState("");
   const sending = useRef(false);
   const check = useRef(false);
 
@@ -92,7 +90,6 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
     setAttempt(undefined);
     setState(undefined);
     setError("");
-    setTronUrl("");
   }
 
   async function run(send: () => Promise<void>) {
@@ -171,17 +168,6 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
     setState(result);
   }
 
-  async function prepareTronApp() {
-    const prepared = await begin(payer.trim());
-    if (!prepared.hash || !prepared.transaction) throw new Error("Nile could not prepare the payment.");
-    remember({ reference: prepared.reference, hash: prepared.hash });
-    setTronUrl(tronLinkUrl(origin + "/i/" + publicId, origin, {
-      action: "sign", signType: "signTransaction", loginAddress: payer.trim(),
-      method: "transfer(address,uint256)", data: JSON.stringify(prepared.transaction),
-      actionId: crypto.randomUUID(), callbackUrl: origin + "/api/checkout/tron-return",
-    }));
-  }
-
   async function report(event: FormEvent) {
     event.preventDefault();
     if (!attempt || !/^0x[0-9a-fA-F]{64}$/.test(manualHash.trim())) {
@@ -205,13 +191,6 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
         {projectId && <button className="button button-secondary" type="button" disabled={busy}
           onClick={() => void run(() => nile("walletconnect"))}>Pay with TokenPocket</button>}
         <a className="text-link" href={tronLinkUrl(origin + "/i/" + publicId, origin, { action: "open" })}>Open invoice in TronLink</a>
-        <details><summary>Pay in TronLink and return here</summary>
-          <form onSubmit={(event) => { event.preventDefault(); void run(prepareTronApp); }}>
-            <label htmlFor="tron-payer">Payer’s Nile wallet address</label>
-            <input id="tron-payer" className="field-input" value={payer} spellCheck={false} autoComplete="off" onChange={(e) => setPayer(e.target.value)} />
-            <button className="button button-secondary" type="submit" disabled={busy || !payer}>Prepare TronLink payment</button>
-          </form>
-        </details>
       </> : <>
         <button className="button button-primary" type="button" disabled={busy} onClick={() => void run(() => base(false))}>Pay with browser wallet</button>
         {projectId && <button className="button button-secondary" type="button" disabled={busy}
@@ -225,7 +204,6 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
         setPairing(false);
       }}>Close WalletConnect</button>
     </div>}
-    {tronUrl && !terminal && <a className="button button-primary" href={tronUrl}>Approve and send in TronLink</a>}
     {busy && <p role="status">Continue in your wallet.</p>}
     {attempt && !terminal && <p role="status">{attempt.hash
       ? "Waiting for on-chain finality. You can return here after approving in your wallet."

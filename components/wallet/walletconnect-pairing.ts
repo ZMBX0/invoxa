@@ -1,13 +1,13 @@
 "use client";
 
-import SignClient from "@walletconnect/sign-client";
+import { SignClient } from "@walletconnect/sign-client";
 import type { EvmChainId } from "@/lib/blockchain/networks";
 import { nileChainId, nileId } from "@/lib/blockchain/networks";
 
 export type PairingSettings = { chainId: EvmChainId | typeof nileId; origin: string; projectId: string };
 type Client = Awaited<ReturnType<typeof SignClient.init>>;
 type Session = ReturnType<Client["session"]["get"]>;
-type Snapshot = { open: boolean; uri?: string; error?: string };
+type Snapshot = { open: boolean; uri?: string; error?: string; step?: "relay" | "proposal" };
 const closed: Snapshot = { open: false };
 const clients = new Map<string, Promise<Client>>();
 const pairings = new Map<string, WalletPairing>();
@@ -106,15 +106,20 @@ export class WalletPairing {
   async open() {
     if (this.state.open) return;
     const attempt = ++this.attempt;
-    this.set({ open: true });
+    this.set({ open: true, step: "relay" });
     try {
       await this.ready();
       if (attempt !== this.attempt) return;
       const client = this.client!;
+      const relay = client.core.relayer;
+      if (!relay.connected) await bounded(relay.transportOpen(), 8_000, "WalletConnect relay is unavailable. Try again.");
+      if (attempt !== this.attempt) return;
+      this.set({ open: true, step: "proposal" });
       // This WalletConnect proposal requests one exact chain and the methods needed by INVOXA.
-      const { uri, approval } = await bounded(client.connect({ requiredNamespaces: {
+      const { uri, approval } = await bounded(client.connect({ optionalNamespaces: {
         [this.namespace]: { chains: [this.chain], methods: this.methods, events: this.events },
       } }), 18_000, "WalletConnect could not create a pairing. Try again.");
+      if (!uri) throw new Error("WalletConnect did not return a pairing code. Try again.");
       if (attempt === this.attempt) this.set({ open: true, uri });
       void bounded(approval(), 180_000, "The wallet pairing expired. Generate a new QR code.").then(async (session) => {
         if (attempt !== this.attempt) {
@@ -151,7 +156,7 @@ export class WalletPairing {
 function pairingError(error: unknown) {
   const text = error instanceof Error ? error.message : String(error);
   if (/reject|declin/i.test(text)) return "The wallet declined the request. Try again when ready.";
-  if (/expired|testnet/i.test(text)) return text;
+  if (/expired|testnet|WalletConnect relay|could not create a pairing|did not return a pairing code/i.test(text)) return text;
   return "WalletConnect could not connect. Check your network or try another supported wallet.";
 }
 

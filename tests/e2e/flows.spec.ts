@@ -187,30 +187,24 @@ test("desktop TronLink identifies an official Nile node when the genesis RPC fai
   await expect(page).toHaveURL(origin + "/overview");
 });
 
-test("mobile TronLink discovers the address through login and only signs in after the second callback", async ({ browser, request }) => {
+test("external mobile TronLink opens the built-in browser without a chain override or signing request", async ({ browser }) => {
   const mobile = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 },
-    userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36" });
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1" });
   try {
     const page = await mobile.newPage();
-    const account = TronWeb.createRandom();
+    const requests: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/auth/tron/")) requests.push(req.url());
+    });
     await page.goto("/?network=tron-nile");
     await page.getByRole("button", { name: "Connect wallet", exact: true }).click();
     await page.getByRole("button", { name: "TronLink", exact: true }).click();
-    const login = await page.getByRole("link", { name: "Open TronLink", exact: true }).getAttribute("href");
-    const payload = JSON.parse(new URL(login!).searchParams.get("param")!);
-    expect(payload).toMatchObject({ action: "login", chainId: "0xcd8690dc" });
-    const callback = await request.post("/api/auth/tron/callback", { data: { actionId: payload.actionId, code: 0, address: account.address } });
-    expect(callback.status()).toBe(200);
-    expect((await mobile.request.post("/api/auth/tron/verify", { headers, data: {} })).status()).toBe(401);
-    expect((await request.post("/api/auth/tron/discover", { headers, data: { action: "status" } })).status()).toBe(401);
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    const sign = await page.getByRole("link", { name: "Sign in TronLink", exact: true }).getAttribute("href");
-    const approval = JSON.parse(new URL(sign!).searchParams.get("param")!);
-    expect(approval).toMatchObject({ action: "sign", signType: "signStr", loginAddress: account.address });
-    expect((await request.post("/api/auth/tron/callback", { data: { actionId: approval.actionId, code: 0,
-      signedData: Trx.signMessageV2(approval.message, account.privateKey.slice(2)) } })).status()).toBe(200);
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await expect(page).toHaveURL(origin + "/overview");
+    const link = await page.getByRole("link", { name: "Open INVOXA in TronLink", exact: true }).getAttribute("href");
+    const payload = JSON.parse(new URL(link!).searchParams.get("param")!);
+    expect(payload).toMatchObject({ action: "open", url: origin + "/?network=tron-nile" });
+    expect(payload).not.toHaveProperty("chainId");
+    expect(payload).not.toHaveProperty("callbackUrl");
+    expect(requests).toEqual([]);
   } finally { await mobile.close(); }
 });
 

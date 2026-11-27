@@ -7,7 +7,7 @@ type Action = { action: "open" }
 
 export function tronLinkUrl(url: string, origin: string, action: Action) {
   return "tronlinkoutside://pull.activity?param=" + encodeURIComponent(JSON.stringify({
-    protocol: "TronLink", version: "1.0", chainId: nileChainId, url,
+    protocol: "TronLink", version: "1.0", ...(action.action === "open" ? {} : { chainId: nileChainId }), url,
     dappName: "INVOXA", dappIcon: origin + "/icons/pwa-192.png", ...action,
   }));
 }

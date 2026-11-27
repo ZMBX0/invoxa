@@ -29,7 +29,7 @@ export function WalletConnectPanel({ settings, walletOnly = false }: { settings:
     <button className="button button-secondary" type="button" onClick={() => { pair.close(); void pair.open(); }}>Try again</button>
   </div>;
   if (!state.open && pair.current()) return <p role="status" className="dialog-status">Wallet connected. Continue in INVOXA.</p>;
-  if (!state.uri) return <p className="dialog-status" role="status">Preparing a secure pairing…</p>;
+  if (!state.uri) return <p className="dialog-status" role="status">{state.step === "proposal" ? "Creating a pairing code…" : "Connecting to the WalletConnect relay…"}</p>;
   const wallets = settings.chainId === nileId ? [tokenPocket] : [metaMask, rainbow];
   return <div className="wallet-options">
     <p className="dialog-status">{walletOnly ? "Open TokenPocket to approve TRON Nile." : "Scan with a wallet that supports the selected testnet."}</p>

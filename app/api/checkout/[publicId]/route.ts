@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { reconcilerPermissions } from "@/lib/db/reconciler-permissions";
 import { getPublicInvoice } from "@/lib/invoices/repository";
 import { AppError, endpoint, json, readJson, requestBucket, throttle } from "@/lib/http";
 import { addressSchema, publicIdSchema } from "@/lib/validation/schemas";
@@ -29,9 +30,11 @@ export const POST = endpoint<Context>(async (request, context) => {
     try { payer = invoice.chain_id === nileId ? tronAddress(data.payer) : addressSchema.parse(data.payer).toLowerCase(); }
     catch { throw new AppError(400, "invalid_payer", "Enter a wallet address for this invoice’s network."); }
     await throttle("checkout-invoice", publicId.data, 25);
+    if (!(await reconcilerPermissions()).safe) throw new AppError(503, "checkout_unavailable", "Online checkout is unavailable.");
     return json(await startAttempt(publicId.data, payer));
   }
   if (!process.env.PAYMENT_DATABASE_URL) throw new AppError(404, "not_available", "Online checkout is unavailable.");
+  if (!(await reconcilerPermissions()).safe) throw new AppError(503, "checkout_unavailable", "Online checkout is unavailable.");
   const attempt = await getAttempt(publicId.data, data.reference);
   if (data.action !== "status" && !checkoutEnabled(attempt.chain_id)) {
     throw new AppError(409, "checkout_unavailable", "Online checkout is unavailable. A previously sent payment can still be checked.");
