@@ -1,0 +1,40 @@
+name: Reconcile testnet payments
+
+on:
+  schedule:
+    - cron: "2-57/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: reconcile-testnet-production
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Reconcile submitted and interrupted testnet payments
+        run: |
+          node --input-type=module <<'JS'
+          const endpoint = "https://invoxa-vert.vercel.app/api/internal/reconcile";
+          const oidc = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+          oidc.searchParams.set("audience", endpoint);
+          const identity = await fetch(oidc, {
+            headers: { Authorization: "Bearer " + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN },
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!identity.ok) throw new Error("GitHub OIDC replied with HTTP " + identity.status);
+          const { value } = await identity.json();
+          if (!value) throw new Error("GitHub did not issue an OIDC credential.");
+          const result = await fetch(endpoint, {
+            headers: { Authorization: "Bearer " + value },
+            signal: AbortSignal.timeout(70_000),
+          });
+          const status = await result.json();
+          console.log(JSON.stringify({ http: result.status, healthy: status.healthy, examined: status.examined, rpcErrors: status.rpcErrors }));
+          if (!result.ok || !status.healthy) process.exitCode = 1;
+          JS

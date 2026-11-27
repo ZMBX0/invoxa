@@ -25,6 +25,7 @@
     "@wagmi/connectors": "8.2.4",
     "@walletconnect/sign-client": "2.26.1",
     "geist": "^1.5.1",
+    "jose": "6.2.18",
     "lucide-react": "latest",
     "motion": "^12.23.0",
     "next": "^16.2.0",

@@ -5,6 +5,7 @@ import { AppError, endpoint, json, readJson, requestBucket, throttle } from "@/l
 import { addressSchema, publicIdSchema } from "@/lib/validation/schemas";
 import { nileId } from "@/lib/blockchain/networks";
 import { tronAddress } from "@/lib/blockchain/tron-address";
+import { nileFields } from "@/lib/payments/nile-approval";
 import { checkoutEnabled, getAttempt, reconcileAttempt, resumeAttempt, startAttempt, submitBase, submitNile } from "@/lib/payments/direct";
 
 type Context = { params: Promise<{ publicId: string }> };
@@ -15,7 +16,9 @@ const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("resume"), reference }),
   z.object({ action: z.literal("submit-base"), reference, hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
   z.object({ action: z.literal("submit-nile"), reference,
-    hash: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-fA-F]{130}$/) }),
+    hash: z.string().regex(/^[0-9a-f]{64}$/), signature: z.string().regex(/^[0-9a-fA-F]{130}$/), feeLimit: z.number().int().positive().max(50_000_000).optional() }),
+  z.object({ action: z.literal("diagnose-nile"), reference,
+    wallet: z.enum(["tronlink", "tokenpocket", "walletconnect"]), fields: z.array(z.enum(nileFields)).max(nileFields.length) }),
 ]);
 
 export const POST = endpoint<Context>(async (request, context) => {
@@ -41,8 +44,13 @@ export const POST = endpoint<Context>(async (request, context) => {
   if ((data.action === "submit-nile" || data.action === "resume") && !checkoutEnabled(attempt.chain_id)) {
     throw new AppError(409, "checkout_unavailable", "Online checkout is unavailable. A previously sent payment can still be checked.");
   }
+  if (data.action === "diagnose-nile") {
+    if (attempt.chain_id !== nileId) throw new AppError(400, "invalid_network", "Nile wallet details require a Nile payment.");
+    console.info("INVOXA Nile wallet response", data.wallet, [...new Set(data.fields)].join(","));
+    return json({ ok: true });
+  }
   if (data.action === "resume") return json(await resumeAttempt(attempt));
   if (data.action === "submit-base") return json(await submitBase(attempt, data.hash.toLowerCase()));
-  if (data.action === "submit-nile") return json(await submitNile(attempt, data.hash, data.signature));
+  if (data.action === "submit-nile") return json(await submitNile(attempt, data.hash, data.signature, data.feeLimit));
   return json(await reconcileAttempt(attempt, data.discover));
 });

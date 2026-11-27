@@ -9,13 +9,14 @@ import type { Types } from "tronweb";
 import { networks, nileId, transactionUrl } from "@/lib/blockchain/networks";
 import { tronLinkUrl } from "@/lib/blockchain/tron-link";
 import { mutate } from "@/lib/client-api";
+import { readNileApproval } from "@/lib/payments/nile-approval";
 import { WalletConnectPanel, WalletReturnLink } from "@/components/wallet/walletconnect-panel";
 import { walletPairing } from "@/components/wallet/walletconnect-pairing";
 
 type Wallet = "tronlink" | "tokenpocket" | "browser" | "walletconnect";
 type Attempt = { reference: string; hash?: string; rejected?: boolean; baseSubmitted?: boolean };
 type Status = { status: string; hash?: string; reason?: string; observed?: "not_seen" | "included"; resumable?: boolean };
-type Start = { reference: string; payer?: string; token: string; data?: Hex; hash?: string; transaction?: Types.Transaction };
+type Start = { reference: string; payer?: string; token: string; fee?: string; data?: Hex; hash?: string; transaction?: Types.Transaction };
 type Rpc = { request(input: { method: string; params?: unknown[] }): Promise<unknown> };
 const baseHash = /^0x[0-9a-f]{64}$/i;
 const baseChain = "0x14a34";
@@ -25,24 +26,6 @@ function approvalDeclined(error: unknown) {
   if (!error || typeof error !== "object") return false;
   const code = "code" in error ? error.code : undefined;
   return code === 4001 || code === 5000;
-}
-
-function readNileApproval(result: unknown, transaction: Types.Transaction) {
-  if (typeof result === "string" && result.toLowerCase() === transaction.txID) return undefined;
-  if (result && typeof result === "object") {
-    if ("txID" in result && (typeof result.txID !== "string" || result.txID.toLowerCase() !== transaction.txID)
-      || "raw_data_hex" in result && (typeof result.raw_data_hex !== "string"
-        || result.raw_data_hex.toLowerCase() !== transaction.raw_data_hex.toLowerCase())) {
-      throw new Error("The wallet changed the Nile transaction. Check its activity before approving again.");
-    }
-    if ("txID" in result && !("signature" in result)) return undefined;
-    if ("signature" in result) result = result.signature;
-  }
-  if (Array.isArray(result) && result.length === 1) result = result[0];
-  if (typeof result !== "string" || !/^(?:0x)?[0-9a-f]{130}$/i.test(result)) {
-    throw new Error("The wallet did not return a valid authorization for the prepared payment.");
-  }
-  return result.replace(/^0x/i, "");
 }
 
 export function TestnetCheckout({ publicId, origin, chainId, projectId, payable }: {
@@ -57,6 +40,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [quote, setQuote] = useState("");
   const [checkError, setCheckError] = useState("");
   const [manualHash, setManualHash] = useState("");
   const [dialog, setDialog] = useState(false);
@@ -141,6 +125,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
     sending.current = true;
     setBusy(true);
     setError("");
+    setQuote("");
     try { await send(); }
     catch (error) { setError(error instanceof Error ? error.message : "The wallet request did not finish. Check its activity."); }
     finally { setApprovalWallet(undefined); setBusy(false); sending.current = false; }
@@ -167,6 +152,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
     if (!prepared?.data) return;
     const current = { reference: prepared.reference };
     remember(current);
+    setQuote(prepared.fee ?? "");
     let hash: unknown;
     try { hash = await send(prepared); }
     catch (error) {
@@ -212,10 +198,19 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
     const prepared = await prepare(connection.address);
     if (!prepared?.transaction || !prepared.hash) return;
     remember({ reference: prepared.reference, hash: prepared.hash });
-    const signed = await connection.signTransaction(prepared.transaction);
-    const signature = readNileApproval(signed, prepared.transaction);
-    const result = await mutate<Status>(api, signature
-      ? { action: "submit-nile", reference: prepared.reference, hash: prepared.hash, signature }
+    setQuote(prepared.fee ?? "");
+    const signed = await connection.signTransaction(structuredClone(prepared.transaction)).catch((cause: unknown) => {
+      if (typeof cause === "string" && /declined|rejected/i.test(cause)) throw new Error("You declined the payment in your wallet. Resume it when ready.");
+      throw cause;
+    });
+    const approval = readNileApproval(signed, prepared.transaction);
+    if (approval.changes.length) {
+      const walletName = wallet === "browser" ? "tronlink" : wallet;
+      void mutate(api, { action: "diagnose-nile", reference: prepared.reference, wallet: walletName, fields: approval.changes }).catch(() => {});
+    }
+    if ("error" in approval) throw new Error(approval.error);
+    const result = await mutate<Status>(api, "signature" in approval
+      ? { action: "submit-nile", reference: prepared.reference, hash: approval.hash, signature: approval.signature, feeLimit: approval.feeLimit }
       : { action: "status", reference: prepared.reference });
     apply(result);
   }
@@ -296,7 +291,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
   };
   const canResume = attempt && payable && !terminal && (isNile ? state?.resumable : attempt.rejected);
   const statusMessage = attempt && !terminal ? state?.observed === "included"
-    ? "Payment found. Waiting for blockchain finality."
+    ? "Payment found. INVOXA will continue checking for blockchain finality if you close this page."
     : attempt.hash ? isNile
       ? state?.resumable
         ? "Nile has not seen the payment yet. Resume the same wallet approval if it was interrupted."
@@ -335,7 +330,7 @@ export function TestnetCheckout({ publicId, origin, chainId, projectId, payable 
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-    {busy && !dialog && <p role="status">Approve the payment in your wallet, then return to this invoice.</p>}
+    {busy && !dialog && <p role="status">{quote ? "Estimated network fee: " + quote + ". Approve in your wallet and return here." : "Checking your wallet balance and network fees…"}</p>}
     {busy && approvalWallet === "walletconnect" && pairSettings && <WalletReturnLink settings={pairSettings} />}
     {!busy && statusMessage && <p role="status">{statusMessage}</p>}
     {(state?.hash || attempt?.hash) && <a className="text-link" href={transactionUrl(chainId, state?.hash || attempt?.hash || "")} target="_blank" rel="noreferrer">View transaction in explorer</a>}

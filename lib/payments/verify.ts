@@ -36,7 +36,7 @@ export function baseData(terms: PaymentTerms): Hex {
   }) + terms.reference) as Hex;
 }
 
-function baseClient() {
+export function baseClient() {
   return createPublicClient({
     chain: networks[84532].chain,
     transport: http(process.env.BASE_SEPOLIA_RPC_URL || "https://sepolia.base.org", { timeout: 8000, retryCount: 0 }),
@@ -65,10 +65,11 @@ async function verifyBase(hash: Hex, terms: PaymentTerms): Promise<PaymentVerifi
   });
   if (!receipt || receipt.transactionHash !== hash || receipt.blockHash !== tx.blockHash) return { ...pending, observed: "not_seen" };
   const finalized = await chain.getBlock({ blockTag: "finalized" });
-  if (receipt.blockNumber > finalized.number) return { ...pending, observed: "included" };
+  const included = { ...pending, observed: "included" } as const;
+  const isFinal = receipt.blockNumber <= finalized.number;
   const block = await chain.getBlock({ blockNumber: receipt.blockNumber });
-  if (block.hash !== receipt.blockHash) return { ...pending, observed: "included" };
-  if (receipt.status !== "success") return reverted;
+  if (block.hash !== receipt.blockHash) return included;
+  if (receipt.status !== "success") return isFinal ? reverted : included;
   if (delegated) {
     const approvals = receipt.logs.filter((entry) =>
       isAddressEqual(entry.address, delegationManager) && entry.topics[0] === redeemedDelegationTopic);
@@ -77,7 +78,7 @@ async function verifyBase(hash: Hex, terms: PaymentTerms): Promise<PaymentVerifi
     const code = await chain.getCode({ address: terms.payer as Address, blockNumber: receipt.blockNumber });
     if (approvals.length !== 1 || approvals[0].topics[1]?.toLowerCase() !== root.toLowerCase()
       || approvals[0].topics[2]?.toLowerCase() !== redeemer.toLowerCase() || code?.toLowerCase() !== metaMaskDelegateCode) {
-      return mismatch("The sponsored transaction could not be attributed to the supported MetaMask account.", true);
+      return isFinal ? mismatch("The sponsored transaction could not be attributed to the supported MetaMask account.", true) : included;
     }
   }
   const logs = parseEventLogs({ abi: [transfer], logs: receipt.logs.filter((log) =>
@@ -85,8 +86,9 @@ async function verifyBase(hash: Hex, terms: PaymentTerms): Promise<PaymentVerifi
   const log = logs[0];
   if (logs.length !== 1 || log.logIndex === null || !isAddressEqual(log.args.from, terms.payer as Address)
     || !isAddressEqual(log.args.to, terms.recipient as Address) || log.args.value !== BigInt(terms.amountAtomic)) {
-    return mismatch("Finalized receipt does not contain one exact USDC transfer.", true);
+    return isFinal ? mismatch("Finalized receipt does not contain one exact USDC transfer.", true) : included;
   }
+  if (!isFinal) return { ...included, hash };
   return { status: "verified", hash, logIndex: log.logIndex, block: block.number.toString(), confirmedAt: new Date(Number(block.timestamp) * 1000) };
 }
 
@@ -115,11 +117,12 @@ export async function findRecentBasePayment(terms: PaymentTerms): Promise<Paymen
   const results = await Promise.all(hashes.map((hash) => verifyBase(hash, terms)));
   const verified = results.filter((result) => result.status === "verified");
   if (verified.length > 1) return mismatch("Multiple matching transfers were found. Ask the recipient to review this payment.", true);
-  return verified[0] ?? (results.some((result) => result.status === "pending" && result.observed === "included")
-    ? { ...pending, observed: "included" } : { ...pending, observed: "not_seen" });
+  const included = results.filter(result => result.status === "pending" && result.hash);
+  if (included.length > 1 || (included.length && verified.length)) return { ...pending, observed: "included" };
+  return verified[0] ?? included[0] ?? { ...pending, observed: "not_seen" };
 }
 
-async function nilePost<T>(path: string, body: object) {
+export async function nilePost<T>(path: string, body: object) {
   const response = await fetch(nileRpc + path, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(process.env.TRON_NILE_API_KEY
@@ -139,10 +142,23 @@ type ChainTransaction = Types.Transaction & {
   ret?: { contractRet?: string }[];
   raw_data: Types.Transaction["raw_data"] & { data?: string };
 };
+type NileLog = { address: string; topics: string[]; data: string };
 type TransactionInfo = {
   id?: string; blockNumber?: number; blockTimeStamp?: number; result?: string; receipt?: { result?: string };
-  log?: { address: string; topics: string[]; data: string }[];
+  log?: NileLog[];
 };
+
+export function nileTransferIndex(entries: NileLog[], terms: PaymentTerms) {
+  const token = tronHex(terms.token).slice(2);
+  const logs = entries.map((log, index) => ({ ...log, index })).filter((log) =>
+    log.address.toLowerCase().replace(/^41(?=[0-9a-f]{40}$)/, "") === token
+      && log.topics[0]?.toLowerCase() === transferTopic);
+  const log = logs[0];
+  if (logs.length === 1 && log.topics.length === 3
+    && log.topics[1].toLowerCase() === tronHex(terms.payer).slice(2).padStart(64, "0")
+    && log.topics[2].toLowerCase() === tronHex(terms.recipient).slice(2).padStart(64, "0")
+    && log.data.toLowerCase() === BigInt(terms.amountAtomic).toString(16).padStart(64, "0")) return log.index;
+}
 
 export function tronIntent(transaction: ChainTransaction, terms: PaymentTerms) {
   try {
@@ -179,6 +195,31 @@ export async function buildNileTransaction(terms: PaymentTerms) {
   return transaction;
 }
 
+export function bindNileApproval(original: Types.Transaction, hash: string, signature: string, feeLimit?: number) {
+  let transaction = original;
+  if (hash !== original.txID) {
+    if (!Number.isSafeInteger(feeLimit) || !feeLimit || feeLimit < 1 || feeLimit > (original.raw_data.fee_limit ?? 0)) {
+      throw new AppError(409, "signed_transaction_changed", "The wallet changed the payment or raised its approved fee limit.");
+    }
+    const raw_data = { ...original.raw_data, fee_limit: feeLimit };
+    const pb = utils.transaction.txJsonToPb({ ...original, raw_data });
+    transaction = { ...original, raw_data, raw_data_hex: utils.transaction.txPbToRawDataHex(pb),
+      txID: utils.transaction.txPbToTxID(pb).replace(/^0x/, "") };
+  }
+  if (transaction.txID !== hash) throw new AppError(409, "signed_transaction_changed", "The wallet changed more than the supported fee field.");
+  return { ...transaction, signature: [signature] } as Types.SignedTransaction;
+}
+
+export async function checkNileApproval(signed: Types.SignedTransaction) {
+  await assertNile();
+  const result = await nilePost<{ result?: { code?: string }; permission?: { threshold?: number };
+    current_weight?: number; transaction?: { txid?: string } }>("/wallet/getsignweight", signed);
+  if (result.transaction?.txid?.toLowerCase() !== signed.txID || !result.permission?.threshold
+    || (result.current_weight ?? 0) < result.permission.threshold || ![undefined, "ENOUGH_PERMISSION"].includes(result.result?.code)) {
+    throw new AppError(409, "invalid_wallet_signature", "Nile could not verify this wallet's signature and permission for the prepared transfer.");
+  }
+}
+
 export async function broadcastNile(signed: ChainTransaction, terms: PaymentTerms, boundId: string) {
   if (signed.txID !== boundId || !tronIntent(signed, terms)) {
     throw new AppError(409, "signed_transaction_changed", "The wallet changed the payment instructions.");
@@ -186,11 +227,36 @@ export async function broadcastNile(signed: ChainTransaction, terms: PaymentTerm
   await assertNile();
   const result = await nilePost<{ result?: boolean; code?: string }>("/wallet/broadcasttransaction", signed);
   if (!result.result && result.code !== "DUP_TRANSACTION_ERROR") {
-    throw new AppError(409, "broadcast_failed", "Nile did not accept the signed payment.");
+    const message = result.code === "TRANSACTION_EXPIRATION_ERROR" || result.code === "TAPOS_ERROR"
+      ? "Nile rejected the expired wallet approval. INVOXA will check the original transaction before unlocking a retry."
+      : "Nile did not accept the signed payment. Check the wallet's activity before retrying.";
+    throw new AppError(409, "broadcast_failed", message);
   }
 }
 
-async function verifyNile(hash: string, terms: PaymentTerms, expiration?: number): Promise<PaymentVerification> {
+async function findNileBroadcast(terms: PaymentTerms, start: number, expiration: number): Promise<PaymentVerification | undefined> {
+  const query = new URLSearchParams({ only_confirmed: "true", only_from: "true", contract_address: terms.token,
+    min_timestamp: String(start), max_timestamp: String(expiration), limit: "50" });
+  const response = await fetch(nileRpc + "/v1/accounts/" + encodeURIComponent(terms.payer) + "/transactions/trc20?" + query, {
+    headers: process.env.TRON_NILE_API_KEY ? { "TRON-PRO-API-KEY": process.env.TRON_NILE_API_KEY } : {},
+    cache: "no-store", signal: AbortSignal.timeout(8000),
+  });
+  const list = await response.json() as { success?: boolean; meta?: { fingerprint?: string };
+    data?: { from: string; to: string; value: string; transaction_id: string }[] };
+  if (!response.ok || !list.success || !Array.isArray(list.data)) {
+    throw new AppError(503, "tron_rpc_unavailable", "Nile could not check for another wallet submission.");
+  }
+  const hashes = [...new Set(list.data.filter(row => row.from === terms.payer && row.to === terms.recipient
+    && row.value === terms.amountAtomic && /^[0-9a-f]{64}$/.test(row.transaction_id)).map(row => row.transaction_id))];
+  if (hashes.length > 5 || list.meta?.fingerprint) return mismatch("Nile returned multiple possible payments. Ask the recipient to review them.");
+  const proofs = await Promise.all(hashes.map(hash => verifyNile(hash, terms)));
+  const exact = proofs.filter(proof => proof.status === "verified");
+  if (exact.length === 1 && proofs.every(proof => proof.status !== "pending")) return exact[0];
+  if (proofs.some(proof => proof.status === "pending") && exact.length <= 1) return { ...pending, observed: "included" };
+  if (hashes.length) return mismatch("A Nile transfer may match the payer and amount but could not be uniquely tied to this invoice. Ask the recipient to review it.");
+}
+
+async function verifyNile(hash: string, terms: PaymentTerms, expiration?: number, start?: number): Promise<PaymentVerification> {
   await assertNile();
   if (terms.chainId !== nileId || terms.token !== networks[nileId].token) return mismatch("Unexpected Nile token.");
   const [tx, receipt] = await Promise.all([
@@ -209,7 +275,8 @@ async function verifyNile(hash: string, terms: PaymentTerms, expiration?: number
         const confirmed = await nilePost<Partial<ChainTransaction>>("/walletsolidity/gettransactionbyid", { value: hash });
         if (confirmed.txID === hash) return { ...pending, observed: "included" };
         if (Object.keys(full).length === 0 && Object.keys(confirmed).length === 0) {
-          return { status: "failed", reason: "The Nile approval expired without a payment on-chain. You can try again.", associated: false };
+          const recovered = await findNileBroadcast(terms, start ?? expiration - 300_000, expiration);
+          return recovered ?? { status: "failed", reason: "The Nile approval expired without a payment on-chain. You can try again.", associated: false };
         }
       }
     }
@@ -220,22 +287,15 @@ async function verifyNile(hash: string, terms: PaymentTerms, expiration?: number
   }
   if (tx.ret?.length !== 1 || tx.ret[0].contractRet !== "SUCCESS" || receipt.receipt?.result !== "SUCCESS"
     || (receipt.result && receipt.result !== "SUCCESS")) return reverted;
-  const token = tronHex(terms.token).slice(2);
-  const logs = (receipt.log ?? []).map((log, index) => ({ ...log, index })).filter((log) =>
-    log.address.toLowerCase().replace(/^41(?=[0-9a-f]{40}$)/, "") === token
-      && log.topics[0]?.toLowerCase() === transferTopic);
-  const log = logs[0];
-  if (logs.length !== 1 || log.topics.length !== 3 || log.topics[1].toLowerCase() !== tronHex(terms.payer).slice(2).padStart(64, "0")
-    || log.topics[2].toLowerCase() !== tronHex(terms.recipient).slice(2).padStart(64, "0")
-    || log.data.toLowerCase() !== BigInt(terms.amountAtomic).toString(16).padStart(64, "0")
-    || !Number.isSafeInteger(receipt.blockNumber) || !Number.isSafeInteger(receipt.blockTimeStamp)) {
+  const logIndex = nileTransferIndex(receipt.log ?? [], terms);
+  if (logIndex === undefined || !Number.isSafeInteger(receipt.blockNumber) || !Number.isSafeInteger(receipt.blockTimeStamp)) {
     return mismatch("Solidified receipt does not contain one exact USDT transfer.", true);
   }
-  return { status: "verified", hash, logIndex: log.index, block: String(receipt.blockNumber), confirmedAt: new Date(receipt.blockTimeStamp!) };
+  return { status: "verified", hash, logIndex, block: String(receipt.blockNumber), confirmedAt: new Date(receipt.blockTimeStamp!) };
 }
 
-export function verifyDirectPayment(hash: string, terms: PaymentTerms, expiration?: number): Promise<PaymentVerification> {
+export function verifyDirectPayment(hash: string, terms: PaymentTerms, expiration?: number, start?: number): Promise<PaymentVerification> {
   if (terms.chainId === 84532 && /^0x[0-9a-f]{64}$/.test(hash)) return verifyBase(hash as Hex, terms);
-  if (terms.chainId === nileId && /^[0-9a-f]{64}$/.test(hash)) return verifyNile(hash, terms, expiration);
+  if (terms.chainId === nileId && /^[0-9a-f]{64}$/.test(hash)) return verifyNile(hash, terms, expiration, start);
   return Promise.resolve(mismatch("Invalid testnet transaction ID."));
 }

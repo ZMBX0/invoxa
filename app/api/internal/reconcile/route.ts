@@ -1,14 +1,12 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { canReconcile } from "@/lib/payments/reconcile-auth";
 import { reconcilerPermissions } from "@/lib/db/reconciler-permissions";
 import { json } from "@/lib/http";
 import { reconcileBatch } from "@/lib/payments/direct";
 
 export const maxDuration = 60;
-const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || !timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest("Bearer " + secret))) {
+  if (!(await canReconcile(request.headers.get("authorization")))) {
     return json({ error: "Unauthorized" }, 401);
   }
   if (!process.env.PAYMENT_DATABASE_URL) return json({ healthy: false, reason: "payment_database_not_configured" }, 503);

@@ -10,7 +10,7 @@ export type PaymentTerms = Readonly<{
 }>;
 
 export type PaymentVerification =
-  | { status: "pending"; observed?: "not_seen" | "included" }
+  | { status: "pending"; observed?: "not_seen" | "included"; hash?: string }
   | { status: "failed" | "needs_review"; reason: string; associated: boolean }
   | { status: "verified"; hash: string; logIndex: number; block: string; confirmedAt: Date };
 

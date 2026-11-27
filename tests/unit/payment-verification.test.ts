@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { encodeAbiParameters, erc20Abi, encodeEventTopics, encodeFunctionData, parseAbi, type Hex } from "viem";
 import { TronWeb, Types, utils } from "tronweb";
 import { networks, nileChainId, nileId } from "../../lib/blockchain/networks";
+import { readNileApproval } from "../../lib/payments/nile-approval";
 
 const rpc = vi.hoisted(() => ({
   getChainId: vi.fn(), getTransaction: vi.fn(), getTransactionReceipt: vi.fn(), getBlock: vi.fn(), getCode: vi.fn(), getLogs: vi.fn(), getBlockNumber: vi.fn(),
@@ -12,7 +13,7 @@ vi.mock("viem", async (load) => ({
   ...(await load<typeof import("viem")>()), createPublicClient: () => rpc,
 }));
 
-import { baseData, findRecentBasePayment, tronIntent, verifyDirectPayment } from "../../lib/payments/verify";
+import { baseData, bindNileApproval, findRecentBasePayment, nileTransferIndex, tronIntent, verifyDirectPayment } from "../../lib/payments/verify";
 
 const hash = ("0x" + "a".repeat(64)) as Hex;
 const block = ("0x" + "b".repeat(64)) as Hex;
@@ -46,7 +47,7 @@ describe("direct testnet payment proofs", () => {
   it("rejects wrong networks, non-final or noncanonical receipts and payments that reverted", async () => {
     const { receipt } = fixture();
     rpc.getBlock.mockResolvedValueOnce({ number: 99n });
-    expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending", observed: "included" });
+    expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending", observed: "included", hash });
     rpc.getBlock.mockResolvedValueOnce({ number: 100n }).mockResolvedValueOnce({ hash: ("0x" + "9".repeat(64)) });
     expect(await verifyDirectPayment(hash, base)).toEqual({ status: "pending", observed: "included" });
     rpc.getTransactionReceipt.mockResolvedValueOnce({ ...receipt, status: "reverted" });
@@ -115,6 +116,7 @@ describe("direct testnet payment proofs", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const path = new URL(url).pathname;
       if (path === "/jsonrpc") return Response.json({ result: nileChainId });
+      if (path.startsWith("/v1/accounts/")) return Response.json({ success: true, data: [] });
       if (path === "/wallet/gettransactionbyid") return Response.json(full);
       if (path === "/walletsolidity/getnowblock") {
         readHead = true;
@@ -162,5 +164,30 @@ describe("direct testnet payment proofs", () => {
     expect(tronIntent(transaction, { ...terms, reference: "0".repeat(64) })).toBe(false);
     expect(tronIntent({ ...transaction, raw_data: { ...raw_data, data: "a".repeat(64) } }, terms)).toBe(false);
     expect(tronIntent({ ...transaction, txID: "a".repeat(64) }, terms)).toBe(false);
+
+    const signature = "9".repeat(130);
+    const normalized = readNileApproval({ transaction: { ...transaction, txID: "0X" + transaction.txID.toUpperCase(),
+      raw_data_hex: "0x" + transaction.raw_data_hex.toUpperCase(), signature: ["0x" + signature] } }, transaction);
+    expect(normalized).toMatchObject({ hash: transaction.txID, signature, changes: ["txID", "raw_data_hex"] });
+
+    const adjustedRaw = { ...raw_data, fee_limit: 45_000_000 };
+    const changed = utils.transaction.txJsonToPb({ raw_data: adjustedRaw });
+    const adjusted = { ...transaction, raw_data: adjustedRaw, raw_data_hex: utils.transaction.txPbToRawDataHex(changed),
+      txID: utils.transaction.txPbToTxID(changed).replace(/^0x/, ""), signature: [signature] };
+    const parsed = readNileApproval(adjusted, transaction);
+    expect(parsed).toMatchObject({ hash: adjusted.txID, feeLimit: 45_000_000, changes: ["txID", "raw_data_hex", "fee_limit"] });
+    expect(bindNileApproval(transaction, adjusted.txID, signature, 45_000_000)).toEqual(adjusted);
+    expect(() => bindNileApproval(transaction, adjusted.txID, signature, 55_000_000)).toThrow();
+    expect(() => bindNileApproval(transaction, adjusted.txID, signature, 44_000_000)).toThrow();
+    expect(readNileApproval({ ...adjusted, raw_data: { ...adjustedRaw, data: "0".repeat(64) } }, transaction))
+      .toMatchObject({ error: expect.any(String), changes: ["txID", "raw_data_hex", "fee_limit", "data"] });
+
+    const log = { address: TronWeb.address.toHex(token).slice(2).toLowerCase(), topics: [
+      "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+      payerHex.slice(2).padStart(64, "0"), recipientHex.slice(2).padStart(64, "0"),
+    ], data: BigInt(terms.amountAtomic).toString(16).padStart(64, "0") };
+    expect(nileTransferIndex([log], terms)).toBe(0);
+    expect(nileTransferIndex([log, log], terms)).toBeUndefined();
+    expect(nileTransferIndex([log], { ...terms, amountAtomic: "1" })).toBeUndefined();
   });
 });

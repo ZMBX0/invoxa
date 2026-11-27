@@ -4,7 +4,8 @@ import { nileId, type ChainId } from "@/lib/blockchain/networks";
 import { paymentDb } from "@/lib/db/client";
 import { AppError } from "@/lib/http";
 import type { PaymentTerms, PaymentVerification } from "./adapter";
-import { baseData, broadcastNile, buildNileTransaction, findRecentBasePayment, verifyDirectPayment } from "./verify";
+import { bindNileApproval, broadcastNile, buildNileTransaction, checkNileApproval, findRecentBasePayment, verifyDirectPayment } from "./verify";
+import { baseReadiness, nileReadiness } from "./preflight";
 
 type Attempt = {
   id: string; invoice_id: string; chain_id: ChainId; status: string; invoice_status: string;
@@ -40,6 +41,7 @@ export async function startAttempt(publicId: string, payer: string) {
   if (draft.recipient === payer) throw new AppError(400, "self_payment", "Use a different wallet to pay this invoice.");
   const intent = terms({ ...draft, payer, reference: randomBytes(32).toString("hex") });
   const unsigned = draft.chain_id === nileId ? await buildNileTransaction(intent) : null;
+  const quote = unsigned ? await nileReadiness(intent, unsigned) : await baseReadiness(intent);
 
   return paymentDb().begin(async (sql) => {
     const [invoice] = await sql<Attempt[]>`
@@ -68,7 +70,7 @@ export async function startAttempt(publicId: string, payer: string) {
     if (!attempt) throw unavailable();
     return {
       reference: intent.reference, token: intent.token,
-      ...(unsigned ? { transaction: unsigned, hash: unsigned.txID } : { data: baseData(intent) }),
+      ...quote, ...(unsigned ? { transaction: unsigned, hash: unsigned.txID } : {}),
     };
   });
 }
@@ -110,31 +112,43 @@ export async function resumeAttempt(attempt: Attempt) {
   if (attempt.invoice_status !== "pending" || (attempt.due_date && attempt.due_date < new Date().toISOString().slice(0, 10))) return status;
   if (chainId === nileId && transaction && status.observed === "not_seen"
     && ["created", "submitted"].includes(status.status) && transaction.raw_data.expiration > Date.now()) {
-    return { ...status, payer, reference, token, transaction };
+    return { ...status, ...await nileReadiness(terms(attempt), transaction), payer, reference, token, transaction };
   }
   if (chainId === 84532 && status.status === "created" && !status.hash) {
-    return { ...status, reference, payer, token, data: baseData(terms(attempt)) };
+    return { ...status, ...await baseReadiness(terms(attempt)), reference, payer, token };
   }
   return status;
 }
 
-export async function submitNile(attempt: Attempt, hash: string, signature: string) {
-  if (attempt.chain_id !== nileId || hash !== attempt.provider_payment_id || !attempt.unsigned_transaction) {
+export async function submitNile(attempt: Attempt, hash: string, signature: string, feeLimit?: number) {
+  if (attempt.chain_id !== nileId || !attempt.unsigned_transaction) {
     throw new AppError(400, "invalid_transaction", "The transaction is not bound to this payment attempt.");
   }
   if (attempt.status === "created" || attempt.status === "submitted") {
     if (attempt.unsigned_transaction.raw_data.expiration <= Date.now()) return reconcileAttempt(attempt);
-    const [ready] = await paymentDb()`
-      update invoxa.payment_attempts set status = 'submitted', updated_at = now()
-      where id = ${attempt.id} and status in ('created', 'submitted')
+    const signed = bindNileApproval(attempt.unsigned_transaction, hash, signature, feeLimit);
+    const alternateFee = hash !== attempt.provider_payment_id;
+    if (alternateFee && attempt.status !== "created") {
+      throw new AppError(409, "attempt_locked", "This payment is already bound to an approved transaction.");
+    }
+    if (alternateFee) await nileReadiness(terms(attempt), signed);
+    await checkNileApproval(signed);
+    const unsigned = { ...attempt.unsigned_transaction, txID: signed.txID,
+      raw_data: { ...attempt.unsigned_transaction.raw_data, fee_limit: signed.raw_data.fee_limit }, raw_data_hex: signed.raw_data_hex };
+    const sql = paymentDb();
+    const [ready] = await sql`
+      update invoxa.payment_attempts set status = 'submitted', updated_at = now(),
+        provider_payment_id = ${hash},
+        unsigned_transaction = ${sql.json(JSON.parse(JSON.stringify(unsigned)))}
+      where id = ${attempt.id} and provider_payment_id = ${attempt.provider_payment_id}
+        and (status = 'created' or (status = 'submitted' and not ${alternateFee}))
         and exists (select 1 from invoxa.invoices where id = ${attempt.invoice_id} and status = 'pending'
           and (due_date is null or due_date >= (now() at time zone 'UTC')::date))
       returning id
     `;
-    if (!ready) return reconcileAttempt(attempt);
-    await broadcastNile({ ...attempt.unsigned_transaction, signature: [signature] } as Parameters<typeof broadcastNile>[0],
-      terms(attempt), hash);
-    return reconcileAttempt({ ...attempt, status: "submitted" });
+    if (!ready) throw new AppError(409, "attempt_locked", "A wallet approval is already being processed. Reopen the invoice to check it.");
+    await broadcastNile(signed, terms(attempt), hash);
+    return reconcileAttempt({ ...attempt, status: "submitted", provider_payment_id: hash, unsigned_transaction: unsigned });
   }
   return reconcileAttempt(attempt);
 }
@@ -153,7 +167,8 @@ async function storeVerification(attempt: Attempt, verdict: Exclude<PaymentVerif
       where a.id = ${attempt.id} for update of a, i
     `;
     if (!current || (!["created", "submitted"].includes(current.status) && !recheckable(current))) return current ?? attempt;
-    if (recheckable(current) && verdict.status === "needs_review") return current;
+    if (current.provider_payment_id !== attempt.provider_payment_id
+      || (recheckable(current) && verdict.status === "needs_review")) return current;
 
     // Broadcasts after cancellation, expiration or another settlement require review.
     const timely = verdict.status === "verified" && verdict.confirmedAt.getTime() >= Math.floor(current.published_at.getTime() / 1000) * 1000
@@ -189,11 +204,12 @@ async function storeVerification(attempt: Attempt, verdict: Exclude<PaymentVerif
       await tx`update invoxa.invoices set status = 'needs_review', revision = revision + 1, updated_at = now()
         where id = ${current.invoice_id}`;
     }
+    const boundHash = current.chain_id === nileId && verdict.status === "verified" ? verdict.hash : current.provider_payment_id;
     const [updated] = await tx<{ status: string }[]>`
-      update invoxa.payment_attempts set status = ${status}, review_reason = ${reason}, updated_at = now()
+      update invoxa.payment_attempts set status = ${status}, review_reason = ${reason}, provider_payment_id = ${boundHash}, updated_at = now()
       where id = ${current.id} returning status
     `;
-    return { ...current, status: updated.status, review_reason: reason };
+    return { ...current, status: updated.status, review_reason: reason, provider_payment_id: boundHash };
   });
 }
 
@@ -201,12 +217,14 @@ export async function reconcileAttempt(attempt: Attempt, discoverBase = false): 
   if (discoverBase && attempt.chain_id === 84532 && attempt.status === "created" && !attempt.candidate_hash) {
     const proof = await findRecentBasePayment(terms(attempt));
     if (proof.status === "verified") return submitBase(attempt, proof.hash);
+    if (proof.status === "pending" && proof.hash) return submitBase(attempt, proof.hash);
     if (proof.status !== "pending") return response(await storeVerification(attempt, proof));
     return response(attempt, proof.observed);
   }
   const hash = attempt.provider_payment_id ?? attempt.candidate_hash;
   if (!hash || (!["created", "submitted"].includes(attempt.status) && !recheckable(attempt))) return response(attempt);
-  const proof = await verifyDirectPayment(hash, terms(attempt), attempt.unsigned_transaction?.raw_data.expiration);
+  const raw = attempt.unsigned_transaction?.raw_data;
+  const proof = await verifyDirectPayment(hash, terms(attempt), raw?.expiration, raw?.timestamp);
   if (proof.status !== "pending") return response(await storeVerification(attempt, proof));
   if (attempt.status === "submitted") await paymentDb()`update invoxa.payment_attempts set updated_at = now()
     where id = ${attempt.id} and status = 'submitted'`;
@@ -219,12 +237,18 @@ export async function reconcileBatch() {
     select ${attemptColumns()} from invoxa.payment_attempts a join invoxa.invoices i
       on i.id = a.invoice_id and i.chain_id = a.chain_id
     where a.provider = 'direct-testnet' and (a.status = 'submitted'
-      or (a.chain_id = ${nileId} and a.status = 'created')
+      or (a.status = 'created' and (a.chain_id = ${nileId} or (a.chain_id = 84532
+        and a.created_at > now() - interval '60 minutes' and a.created_at < now() - interval '90 seconds'
+        and a.updated_at < now() - interval '4 minutes' and i.status = 'pending')))
       or (a.status = 'needs_review' and a.review_reason in (${legacyBaseReview}, ${legacyNileReview})))
     order by (a.status <> 'submitted'), a.updated_at limit 20
   `;
   return Promise.allSettled(attempts.map(async (attempt) => {
-    try { await reconcileAttempt(attempt); }
+    try {
+      await reconcileAttempt(attempt, true);
+      if (attempt.chain_id === 84532 && attempt.status === "created") await sql`update invoxa.payment_attempts
+        set updated_at = now() where id = ${attempt.id} and status = 'created'`;
+    }
     catch (error) {
       await sql`update invoxa.payment_attempts set updated_at = now() where id = ${attempt.id} and status = 'submitted'`;
       throw error;
